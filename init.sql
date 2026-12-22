@@ -75,3 +75,6 @@ ALTER TABLE societies
 
 ALTER TABLE users
     ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMP NULL AFTER status;
+
+ALTER TABLE societies
+    ADD COLUMN IF NOT EXISTS note TEXT NULL AFTER description;

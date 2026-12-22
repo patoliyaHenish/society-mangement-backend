@@ -148,6 +148,7 @@ export const createSociety = async (req, res) => {
       slug,
       society_type = "residential",
       description = null,
+      note = null,
       logo = null,
       contact_person = null,
       contact_email = null,
@@ -203,16 +204,17 @@ export const createSociety = async (req, res) => {
 
     const [result] = await pool.query(
       `INSERT INTO societies (
-        society_code, name, slug, society_type, description, logo,
+        society_code, name, slug, society_type, description, note, logo,
         contact_person, contact_email, contact_mobile,
         address, city, state, country, pincode, status, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         society_code,
         name,
         slug,
         society_type,
         description,
+        note,
         logo,
         contact_person,
         contact_email,
@@ -261,6 +263,7 @@ export const updateSociety = async (req, res) => {
       slug,
       society_type,
       description,
+      note,
       logo,
       contact_person,
       contact_email,
@@ -330,6 +333,7 @@ export const updateSociety = async (req, res) => {
         slug = COALESCE(?, slug),
         society_type = COALESCE(?, society_type),
         description = COALESCE(?, description),
+        note = COALESCE(?, note),
         logo = COALESCE(?, logo),
         contact_person = COALESCE(?, contact_person),
         contact_email = COALESCE(?, contact_email),
@@ -348,6 +352,7 @@ export const updateSociety = async (req, res) => {
         slug ?? null,
         society_type ?? null,
         description ?? null,
+        note ?? null,
         logo ?? null,
         contact_person ?? null,
         contact_email ?? null,

@@ -33,6 +33,7 @@ export const getSocieties = async (req, res) => {
 
     const exactFields = [
       ["society_type", "s.society_type"],
+      ["country", "s.country"],
       ["status", "s.status"],
       ["admin_status", "a.status"],
     ];
@@ -147,9 +148,7 @@ export const createSociety = async (req, res) => {
       name,
       slug,
       society_type = "residential",
-      description = null,
       note = null,
-      logo = null,
       contact_person = null,
       contact_email = null,
       contact_mobile = null,
@@ -204,18 +203,16 @@ export const createSociety = async (req, res) => {
 
     const [result] = await pool.query(
       `INSERT INTO societies (
-        society_code, name, slug, society_type, description, note, logo,
+        society_code, name, slug, society_type, note,
         contact_person, contact_email, contact_mobile,
         address, city, state, country, pincode, status, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         society_code,
         name,
         slug,
         society_type,
-        description,
         note,
-        logo,
         contact_person,
         contact_email,
         contact_mobile,
@@ -262,9 +259,7 @@ export const updateSociety = async (req, res) => {
       name,
       slug,
       society_type,
-      description,
       note,
-      logo,
       contact_person,
       contact_email,
       contact_mobile,
@@ -332,9 +327,7 @@ export const updateSociety = async (req, res) => {
         name = COALESCE(?, name),
         slug = COALESCE(?, slug),
         society_type = COALESCE(?, society_type),
-        description = COALESCE(?, description),
         note = COALESCE(?, note),
-        logo = COALESCE(?, logo),
         contact_person = COALESCE(?, contact_person),
         contact_email = COALESCE(?, contact_email),
         contact_mobile = COALESCE(?, contact_mobile),
@@ -351,9 +344,7 @@ export const updateSociety = async (req, res) => {
         name ?? null,
         slug ?? null,
         society_type ?? null,
-        description ?? null,
         note ?? null,
-        logo ?? null,
         contact_person ?? null,
         contact_email ?? null,
         contact_mobile ?? null,

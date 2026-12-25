@@ -35,6 +35,7 @@ export const getSocieties = async (req, res) => {
       ["society_type", "s.society_type"],
       ["country", "s.country"],
       ["status", "s.status"],
+      ["theme_color", "s.theme_color"],
       ["admin_status", "a.status"],
     ];
 
@@ -158,6 +159,7 @@ export const createSociety = async (req, res) => {
       country = "India",
       pincode = null,
       status = "active",
+      theme_color = "emerald",
     } = req.body;
 
     if (
@@ -205,8 +207,8 @@ export const createSociety = async (req, res) => {
       `INSERT INTO societies (
         society_code, name, slug, society_type, note,
         contact_person, contact_email, contact_mobile,
-        address, city, state, country, pincode, status, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        address, city, state, country, pincode, status, theme_color, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         society_code,
         name,
@@ -222,6 +224,7 @@ export const createSociety = async (req, res) => {
         country,
         pincode,
         status,
+        theme_color,
         createdBy,
       ]
     );
@@ -269,6 +272,7 @@ export const updateSociety = async (req, res) => {
       country,
       pincode,
       status,
+      theme_color,
     } = req.body;
 
     const [existing] = await pool.query(
@@ -337,6 +341,7 @@ export const updateSociety = async (req, res) => {
         country = COALESCE(?, country),
         pincode = COALESCE(?, pincode),
         status = COALESCE(?, status),
+        theme_color = COALESCE(?, theme_color),
         status_updated_at = ${statusChanged ? "CURRENT_TIMESTAMP" : "status_updated_at"}
       WHERE id = ? AND deleted_at IS NULL`,
       [
@@ -354,9 +359,21 @@ export const updateSociety = async (req, res) => {
         country ?? null,
         pincode ?? null,
         status ?? null,
+        theme_color ?? null,
         id,
       ]
     );
+
+    if (status === "inactive") {
+      await pool.query(
+        "UPDATE society_structures SET status = 'inactive' WHERE society_id = ?",
+        [id]
+      );
+      await pool.query(
+        "UPDATE properties SET property_status = 'inactive' WHERE society_id = ?",
+        [id]
+      );
+    }
 
     const [rows] = await pool.query(
       "SELECT * FROM societies WHERE id = ? LIMIT 1",
@@ -386,6 +403,19 @@ export const updateSociety = async (req, res) => {
 export const deleteSociety = async (req, res) => {
   try {
     const { id } = req.params;
+
+    const [structureRows] = await pool.query(
+      "SELECT id FROM society_structures WHERE society_id = ? LIMIT 1",
+      [id]
+    );
+
+    if (structureRows.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot delete society because society structures exist for it",
+      });
+    }
+
     const [result] = await pool.query(
       "UPDATE societies SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL",
       [id]

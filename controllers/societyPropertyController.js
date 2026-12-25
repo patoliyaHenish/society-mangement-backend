@@ -1,0 +1,977 @@
+import pool from "../config/db.js";
+
+const parsePositiveInt = (value) => {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return null;
+  }
+  return parsed;
+};
+
+const resolveActiveSocietyContext = async (req) => {
+  const userId = req.user?.userId ?? req.user?.id;
+  if (!userId) {
+    return { error: { status: 401, message: "Not authenticated" } };
+  }
+
+  const [userRows] = await pool.query(
+    `SELECT u.id, u.society_id, u.status, r.roleName
+     FROM users u
+     LEFT JOIN roles r ON u.role_id = r.id
+     WHERE u.id = ? AND u.deleted_at IS NULL
+     LIMIT 1`,
+    [userId]
+  );
+
+  if (userRows.length === 0) {
+    return { error: { status: 401, message: "Authenticated user not found" } };
+  }
+
+  const user = userRows[0];
+  const isSuperAdmin = user.roleName === "super_admin";
+  const requestedSocietyId = parsePositiveInt(
+    req.body?.society_id ?? req.query?.society_id
+  );
+  const targetSocietyId =
+    isSuperAdmin && requestedSocietyId ? requestedSocietyId : user.society_id;
+
+  if (!targetSocietyId) {
+    if (isSuperAdmin) {
+      return { societyId: null, isSuperAdmin: true };
+    }
+    return {
+      error: {
+        status: 403,
+        message: "Forbidden: user is not associated with any society",
+      },
+    };
+  }
+
+  const [societyRows] = await pool.query(
+    "SELECT id, status FROM societies WHERE id = ? AND deleted_at IS NULL LIMIT 1",
+    [targetSocietyId]
+  );
+
+  if (societyRows.length === 0) {
+    return { error: { status: 404, message: "Society not found" } };
+  }
+
+  if (societyRows[0].status !== "active") {
+    return {
+      error: {
+        status: 403,
+        message: "Forbidden: society is not active",
+      },
+    };
+  }
+
+  return { societyId: societyRows[0].id, isSuperAdmin };
+};
+
+const getStructureHierarchy = async (societyId, structureId) => {
+  const hierarchy = [];
+  let currentId = structureId;
+  const visited = new Set();
+
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    const [rows] = await pool.query(
+      `SELECT id, parent_id, name, structure_type, status
+       FROM society_structures
+       WHERE id = ? AND society_id = ?
+       LIMIT 1`,
+      [currentId, societyId]
+    );
+    if (rows.length === 0) break;
+    hierarchy.unshift(rows[0]);
+    currentId = rows[0].parent_id;
+  }
+
+  return hierarchy;
+};
+
+const getPropertyFloors = async (conn, societyId, propertyId) => {
+  const [rows] = await conn.query(
+    `SELECT id, society_id, property_id, floor_name, display_order, created_at, updated_at
+     FROM property_floors
+     WHERE society_id = ? AND property_id = ?
+     ORDER BY display_order ASC, id ASC`,
+    [societyId, propertyId]
+  );
+  return rows;
+};
+
+const syncPropertyFloors = async (conn, societyId, propertyId, floors = []) => {
+  const normalized = [];
+  const seen = new Set();
+
+  for (let i = 0; i < floors.length; i += 1) {
+    const item = floors[i] || {};
+    const floorName = String(item.floor_name || "").trim();
+    if (!floorName) continue;
+    const key = floorName.toLowerCase();
+    if (seen.has(key)) {
+      const err = new Error("Duplicate floor names are not allowed within the same property");
+      err.statusCode = 400;
+      throw err;
+    }
+    seen.add(key);
+    normalized.push({
+      id: parsePositiveInt(item.id),
+      floor_name: floorName,
+      display_order: Number.isInteger(Number(item.display_order))
+        ? Number(item.display_order)
+        : i,
+    });
+  }
+
+  const [existingRows] = await conn.query(
+    "SELECT id FROM property_floors WHERE society_id = ? AND property_id = ?",
+    [societyId, propertyId]
+  );
+  const existingIds = new Set(existingRows.map((r) => r.id));
+  const keepIds = normalized
+    .map((f) => f.id)
+    .filter((id) => id && existingIds.has(id));
+
+  if (keepIds.length > 0) {
+    await conn.query(
+      `DELETE FROM property_floors
+       WHERE society_id = ? AND property_id = ? AND id NOT IN (${keepIds.map(() => "?").join(",")})`,
+      [societyId, propertyId, ...keepIds]
+    );
+  } else {
+    await conn.query(
+      "DELETE FROM property_floors WHERE society_id = ? AND property_id = ?",
+      [societyId, propertyId]
+    );
+  }
+
+  for (const floor of normalized) {
+    if (floor.id && existingIds.has(floor.id)) {
+      await conn.query(
+        `UPDATE property_floors
+         SET floor_name = ?, display_order = ?
+         WHERE id = ? AND society_id = ? AND property_id = ?`,
+        [floor.floor_name, floor.display_order, floor.id, societyId, propertyId]
+      );
+    } else {
+      await conn.query(
+        `INSERT INTO property_floors (society_id, property_id, floor_name, display_order)
+         VALUES (?, ?, ?, ?)`,
+        [societyId, propertyId, floor.floor_name, floor.display_order]
+      );
+    }
+  }
+};
+
+export const getSocietyProperties = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const { societyId } = ctx;
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit, 10) || 10);
+    const offset = (page - 1) * limit;
+
+    const conditions = [];
+    const params = [];
+
+    if (societyId) {
+      conditions.push("p.society_id = ?");
+      params.push(societyId);
+    }
+
+    if (req.query.society_code && String(req.query.society_code).trim()) {
+      conditions.push("soc.society_code LIKE ?");
+      params.push(`%${String(req.query.society_code).trim()}%`);
+    }
+
+    const search = req.query.property_number ?? req.query.search;
+    if (search && String(search).trim()) {
+      conditions.push("p.property_number LIKE ?");
+      params.push(`%${String(search).trim()}%`);
+    }
+
+    if (req.query.property_type && String(req.query.property_type).trim()) {
+      conditions.push("p.property_type = ?");
+      params.push(String(req.query.property_type).trim());
+    }
+
+    if (req.query.bhk_type && String(req.query.bhk_type).trim()) {
+      const bhkVal = String(req.query.bhk_type).trim();
+      if (bhkVal.toLowerCase() === "none") {
+        conditions.push("p.bhk_type IS NULL");
+      } else {
+        conditions.push("p.bhk_type = ?");
+        params.push(bhkVal);
+      }
+    }
+
+    if (req.query.area !== undefined && String(req.query.area).trim() !== "") {
+      const areaVal = Number(req.query.area);
+      if (Number.isFinite(areaVal) && areaVal > 0) {
+        conditions.push("p.area = ?");
+        params.push(areaVal);
+      }
+    }
+
+    if (req.query.area_unit && String(req.query.area_unit).trim()) {
+      conditions.push("p.area_unit = ?");
+      params.push(String(req.query.area_unit).trim());
+    }
+
+    if (req.query.structure_id !== undefined && req.query.structure_id !== "") {
+      const structureId = parsePositiveInt(req.query.structure_id);
+      if (!structureId) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid structure_id filter",
+        });
+      }
+      conditions.push("p.structure_id = ?");
+      params.push(structureId);
+    }
+
+    if (
+      req.query.occupancy_status &&
+      String(req.query.occupancy_status).trim()
+    ) {
+      conditions.push("p.occupancy_status = ?");
+      params.push(String(req.query.occupancy_status).trim());
+    }
+
+    if (req.query.property_status && String(req.query.property_status).trim()) {
+      conditions.push("p.property_status = ?");
+      params.push(String(req.query.property_status).trim());
+    }
+
+    if (req.query.created_at && String(req.query.created_at).trim()) {
+      conditions.push("DATE(p.created_at) = ?");
+      params.push(String(req.query.created_at).trim());
+    }
+
+    if (req.query.updated_at && String(req.query.updated_at).trim()) {
+      conditions.push("DATE(p.updated_at) = ?");
+      params.push(String(req.query.updated_at).trim());
+    }
+
+    const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
+
+    const allowedSortColumns = {
+      property_number: "p.property_number",
+      property_type: "p.property_type",
+      area: "p.area",
+      occupancy_status: "p.occupancy_status",
+      property_status: "p.property_status",
+      created_at: "p.created_at",
+      updated_at: "p.updated_at",
+    };
+    const sortCol =
+      allowedSortColumns[String(req.query.sort_by || "")] || "p.id";
+    const sortDir =
+      String(req.query.sort_order || "").toUpperCase() === "ASC"
+        ? "ASC"
+        : "DESC";
+
+    const [countRows] = await pool.query(
+      `SELECT COUNT(*) AS total
+       FROM properties p
+       LEFT JOIN societies soc ON p.society_id = soc.id
+       WHERE ${whereClause}`,
+      params
+    );
+    const total = countRows[0]?.total || 0;
+
+    const [rows] = await pool.query(
+      `SELECT p.id, p.society_id, soc.name AS society_name, soc.society_code,
+              p.structure_id, st.name AS structure_name, st.structure_type,
+              p.property_number, p.property_type, p.bhk_type, p.area, p.area_unit,
+              p.occupancy_status, p.property_status, p.hold_reason, p.hold_at,
+              p.notes, p.created_at, p.updated_at
+       FROM properties p
+       LEFT JOIN societies soc ON p.society_id = soc.id
+       LEFT JOIN society_structures st ON p.structure_id = st.id
+       WHERE ${whereClause}
+       ORDER BY ${sortCol} ${sortDir}
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
+    );
+
+    let dataRows = rows;
+    if (rows.length > 0) {
+      const propertyIds = rows.map((r) => r.id);
+      const [floorRows] = await pool.query(
+        `SELECT id, society_id, property_id, floor_name, display_order
+         FROM property_floors
+         WHERE property_id IN (${propertyIds.map(() => "?").join(",")})
+         ORDER BY display_order ASC, id ASC`,
+        propertyIds
+      );
+      const floorsByProperty = new Map();
+      for (const f of floorRows) {
+        if (!floorsByProperty.has(f.property_id)) {
+          floorsByProperty.set(f.property_id, []);
+        }
+        floorsByProperty.get(f.property_id).push(f);
+      }
+      dataRows = rows.map((r) => ({
+        ...r,
+        floors: floorsByProperty.get(r.id) || [],
+      }));
+    }
+
+    return res.json({
+      success: true,
+      data: dataRows,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    });
+  } catch (error) {
+    console.error("Get society properties error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+export const getSocietyPropertyById = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const propertyId = parsePositiveInt(req.params.id);
+    if (!propertyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid property ID",
+      });
+    }
+
+    const { societyId, isSuperAdmin } = ctx;
+    const [rows] =
+      isSuperAdmin && !societyId
+        ? await pool.query(
+            `SELECT p.*, soc.name AS society_name, soc.society_code,
+                    st.name AS structure_name, st.structure_type
+             FROM properties p
+             LEFT JOIN societies soc ON p.society_id = soc.id
+             LEFT JOIN society_structures st ON p.structure_id = st.id
+             WHERE p.id = ?
+             LIMIT 1`,
+            [propertyId]
+          )
+        : await pool.query(
+            `SELECT p.*, soc.name AS society_name, soc.society_code,
+                    st.name AS structure_name, st.structure_type
+             FROM properties p
+             LEFT JOIN societies soc ON p.society_id = soc.id
+             LEFT JOIN society_structures st ON p.structure_id = st.id
+             WHERE p.id = ? AND p.society_id = ?
+             LIMIT 1`,
+            [propertyId, societyId]
+          );
+
+    if (rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Property not found",
+      });
+    }
+
+    const property = rows[0];
+    const [structure_hierarchy, floors] = await Promise.all([
+      property.structure_id
+        ? getStructureHierarchy(property.society_id, property.structure_id)
+        : Promise.resolve([]),
+      getPropertyFloors(pool, property.society_id, property.id),
+    ]);
+
+    return res.json({
+      success: true,
+      data: {
+        ...property,
+        structure_hierarchy,
+        floors,
+      },
+    });
+  } catch (error) {
+    console.error("Get society property by ID error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+export const createSocietyProperty = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const { societyId } = ctx;
+    if (!societyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Society is required",
+      });
+    }
+
+    const {
+      structure_id = null,
+      property_number,
+      property_type,
+      bhk_type = null,
+      area = null,
+      area_unit = "sq_ft",
+      occupancy_status = "vacant",
+      property_status = "active",
+      hold_reason = null,
+      notes = null,
+      floors = [],
+    } = req.body;
+
+    const isIndividualFloorType = ["row_house", "bungalow"].includes(property_type);
+    const finalStructureId = structure_id;
+
+    if (finalStructureId !== null && finalStructureId !== undefined) {
+      const [structureRows] = await pool.query(
+        "SELECT id, status FROM society_structures WHERE id = ? AND society_id = ? LIMIT 1",
+        [finalStructureId, societyId]
+      );
+      if (structureRows.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Structure not found in the selected society",
+        });
+      }
+      if (structureRows[0].status !== "active") {
+        return res.status(400).json({
+          success: false,
+          message: "Selected structure is inactive",
+        });
+      }
+    }
+
+    const [dupRows] = await pool.query(
+      "SELECT id FROM properties WHERE society_id = ? AND LOWER(property_number) = LOWER(?) LIMIT 1",
+      [societyId, property_number.trim()]
+    );
+    if (dupRows.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: "Property number already exists in this society",
+      });
+    }
+
+    const isHold = property_status === "on_hold";
+    const finalHoldReason = isHold ? hold_reason?.trim() || null : null;
+    const bhkEligible = ["flat", "row_house", "bungalow"].includes(property_type);
+    const finalBhkType = bhkEligible && bhk_type ? bhk_type.trim() : null;
+
+    const conn = await pool.getConnection();
+    let insertedId;
+    try {
+      await conn.beginTransaction();
+
+      const [result] = await conn.query(
+        `INSERT INTO properties
+         (society_id, structure_id, property_number, property_type, bhk_type, area, area_unit, occupancy_status, property_status, hold_reason, hold_at, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${isHold ? "NOW()" : "NULL"}, ?)`,
+        [
+          societyId,
+          finalStructureId,
+          property_number.trim(),
+          property_type,
+          finalBhkType,
+          area,
+          area_unit,
+          occupancy_status,
+          property_status,
+          finalHoldReason,
+          notes ? notes.trim() : null,
+        ]
+      );
+      insertedId = result.insertId;
+
+      if (isIndividualFloorType && Array.isArray(floors) && floors.length > 0) {
+        await syncPropertyFloors(conn, societyId, insertedId, floors);
+      }
+
+      await conn.commit();
+    } catch (txError) {
+      await conn.rollback();
+      if (txError.statusCode) {
+        return res.status(txError.statusCode).json({
+          success: false,
+          message: txError.message,
+        });
+      }
+      throw txError;
+    } finally {
+      conn.release();
+    }
+
+    const [createdRows] = await pool.query(
+      `SELECT p.*, soc.name AS society_name, soc.society_code,
+              st.name AS structure_name, st.structure_type
+       FROM properties p
+       LEFT JOIN societies soc ON p.society_id = soc.id
+       LEFT JOIN society_structures st ON p.structure_id = st.id
+       WHERE p.id = ?
+       LIMIT 1`,
+      [insertedId]
+    );
+
+    const createdFloors = await getPropertyFloors(pool, societyId, insertedId);
+
+    return res.status(201).json({
+      success: true,
+      message: "Property created successfully",
+      data: {
+        ...createdRows[0],
+        floors: createdFloors,
+      },
+    });
+  } catch (error) {
+    console.error("Create society property error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+export const updateSocietyProperty = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const propertyId = parsePositiveInt(req.params.id);
+    if (!propertyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid property ID",
+      });
+    }
+
+    const { societyId, isSuperAdmin } = ctx;
+    const [existingRows] = isSuperAdmin
+      ? await pool.query("SELECT * FROM properties WHERE id = ? LIMIT 1", [
+          propertyId,
+        ])
+      : await pool.query(
+          "SELECT * FROM properties WHERE id = ? AND society_id = ? LIMIT 1",
+          [propertyId, societyId]
+        );
+
+    if (existingRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Property not found",
+      });
+    }
+
+    const existing = existingRows[0];
+    const targetSocietyId =
+      isSuperAdmin && societyId ? societyId : existing.society_id;
+
+    const nextStructureId =
+      req.body.structure_id !== undefined
+        ? req.body.structure_id
+        : existing.structure_id;
+    const nextPropertyNumber =
+      req.body.property_number !== undefined
+        ? req.body.property_number.trim()
+        : existing.property_number;
+    const nextPropertyType =
+      req.body.property_type !== undefined
+        ? req.body.property_type
+        : existing.property_type;
+    const nextBhkTypeRaw =
+      req.body.bhk_type !== undefined
+        ? req.body.bhk_type
+          ? req.body.bhk_type.trim()
+          : null
+        : existing.bhk_type;
+    const nextBhkType = ["flat", "row_house", "bungalow"].includes(
+      nextPropertyType
+    )
+      ? nextBhkTypeRaw
+      : null;
+    const nextArea =
+      req.body.area !== undefined ? req.body.area : existing.area;
+    const nextAreaUnit =
+      req.body.area_unit !== undefined
+        ? req.body.area_unit
+        : existing.area_unit;
+    const nextOccupancy =
+      req.body.occupancy_status !== undefined
+        ? req.body.occupancy_status
+        : existing.occupancy_status;
+    const nextStatus =
+      req.body.property_status !== undefined
+        ? req.body.property_status
+        : existing.property_status;
+    const nextNotes =
+      req.body.notes !== undefined
+        ? req.body.notes
+          ? req.body.notes.trim()
+          : null
+        : existing.notes;
+
+    const isIndividualFloorType = ["row_house", "bungalow"].includes(
+      nextPropertyType
+    );
+    const finalStructureId = nextStructureId;
+
+    if (finalStructureId !== null && finalStructureId !== undefined) {
+      const [structureRows] = await pool.query(
+        "SELECT id, status FROM society_structures WHERE id = ? AND society_id = ? LIMIT 1",
+        [finalStructureId, targetSocietyId]
+      );
+      if (structureRows.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Structure not found in the selected society",
+        });
+      }
+      if (structureRows[0].status !== "active") {
+        return res.status(400).json({
+          success: false,
+          message: "Selected structure is inactive",
+        });
+      }
+    }
+
+    const [dupRows] = await pool.query(
+      "SELECT id FROM properties WHERE society_id = ? AND LOWER(property_number) = LOWER(?) AND id != ? LIMIT 1",
+      [targetSocietyId, nextPropertyNumber, propertyId]
+    );
+    if (dupRows.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: "Property number already exists in this society",
+      });
+    }
+
+    let holdReasonSql = "hold_reason = ?";
+    let holdAtSql = "";
+    const isHold = nextStatus === "on_hold";
+    const finalHoldReason = isHold
+      ? (req.body.hold_reason !== undefined
+          ? req.body.hold_reason?.trim()
+          : existing.hold_reason) || null
+      : null;
+
+    if (isHold && existing.property_status !== "on_hold") {
+      holdAtSql = ", hold_at = NOW()";
+    } else if (!isHold) {
+      holdAtSql = ", hold_at = NULL";
+    }
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      await conn.query(
+        `UPDATE properties
+         SET society_id = ?, structure_id = ?, property_number = ?, property_type = ?,
+             bhk_type = ?, area = ?, area_unit = ?, occupancy_status = ?,
+             property_status = ?, ${holdReasonSql} ${holdAtSql}, notes = ?
+         WHERE id = ?`,
+        [
+          targetSocietyId,
+          finalStructureId,
+          nextPropertyNumber,
+          nextPropertyType,
+          nextBhkType,
+          nextArea,
+          nextAreaUnit,
+          nextOccupancy,
+          nextStatus,
+          finalHoldReason,
+          nextNotes,
+          propertyId,
+        ]
+      );
+
+      if (isIndividualFloorType && req.body.floors !== undefined) {
+        await syncPropertyFloors(
+          conn,
+          targetSocietyId,
+          propertyId,
+          Array.isArray(req.body.floors) ? req.body.floors : []
+        );
+      } else if (!isIndividualFloorType) {
+        await conn.query(
+          "DELETE FROM property_floors WHERE society_id = ? AND property_id = ?",
+          [targetSocietyId, propertyId]
+        );
+      }
+
+      await conn.commit();
+    } catch (txError) {
+      await conn.rollback();
+      if (txError.statusCode) {
+        return res.status(txError.statusCode).json({
+          success: false,
+          message: txError.message,
+        });
+      }
+      throw txError;
+    } finally {
+      conn.release();
+    }
+
+    const [updatedRows] = await pool.query(
+      `SELECT p.*, soc.name AS society_name, soc.society_code,
+              st.name AS structure_name, st.structure_type
+       FROM properties p
+       LEFT JOIN societies soc ON p.society_id = soc.id
+       LEFT JOIN society_structures st ON p.structure_id = st.id
+       WHERE p.id = ?
+       LIMIT 1`,
+      [propertyId]
+    );
+
+    const updatedFloors = await getPropertyFloors(
+      pool,
+      targetSocietyId,
+      propertyId
+    );
+
+    return res.json({
+      success: true,
+      message: "Property updated successfully",
+      data: {
+        ...updatedRows[0],
+        floors: updatedFloors,
+      },
+    });
+  } catch (error) {
+    console.error("Update society property error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+export const updateSocietyPropertyStatus = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const propertyId = parsePositiveInt(req.params.id);
+    if (!propertyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid property ID",
+      });
+    }
+
+    const { societyId, isSuperAdmin } = ctx;
+    const [existingRows] =
+      isSuperAdmin && !societyId
+        ? await pool.query("SELECT id FROM properties WHERE id = ? LIMIT 1", [
+            propertyId,
+          ])
+        : await pool.query(
+            "SELECT id FROM properties WHERE id = ? AND society_id = ? LIMIT 1",
+            [propertyId, societyId]
+          );
+
+    if (existingRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Property not found",
+      });
+    }
+
+    const { property_status, hold_reason = null } = req.body;
+    const isHold = property_status === "on_hold";
+
+    await pool.query(
+      `UPDATE properties
+       SET property_status = ?,
+           hold_reason = ?,
+           hold_at = ${isHold ? "NOW()" : "NULL"}
+       WHERE id = ?`,
+      [property_status, isHold ? hold_reason?.trim() || null : null, propertyId]
+    );
+
+    const [updatedRows] = await pool.query(
+      `SELECT p.*, soc.name AS society_name, soc.society_code,
+              st.name AS structure_name, st.structure_type
+       FROM properties p
+       LEFT JOIN societies soc ON p.society_id = soc.id
+       LEFT JOIN society_structures st ON p.structure_id = st.id
+       WHERE p.id = ?
+       LIMIT 1`,
+      [propertyId]
+    );
+
+    return res.json({
+      success: true,
+      message: "Property status updated successfully",
+      data: updatedRows[0],
+    });
+  } catch (error) {
+    console.error("Update society property status error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+export const updateSocietyPropertyOccupancy = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const propertyId = parsePositiveInt(req.params.id);
+    if (!propertyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid property ID",
+      });
+    }
+
+    const { societyId, isSuperAdmin } = ctx;
+    const [existingRows] =
+      isSuperAdmin && !societyId
+        ? await pool.query("SELECT id FROM properties WHERE id = ? LIMIT 1", [
+            propertyId,
+          ])
+        : await pool.query(
+            "SELECT id FROM properties WHERE id = ? AND society_id = ? LIMIT 1",
+            [propertyId, societyId]
+          );
+
+    if (existingRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Property not found",
+      });
+    }
+
+    const { occupancy_status } = req.body;
+    await pool.query(
+      "UPDATE properties SET occupancy_status = ? WHERE id = ?",
+      [occupancy_status, propertyId]
+    );
+
+    const [updatedRows] = await pool.query(
+      `SELECT p.*, soc.name AS society_name, soc.society_code,
+              st.name AS structure_name, st.structure_type
+       FROM properties p
+       LEFT JOIN societies soc ON p.society_id = soc.id
+       LEFT JOIN society_structures st ON p.structure_id = st.id
+       WHERE p.id = ?
+       LIMIT 1`,
+      [propertyId]
+    );
+
+    return res.json({
+      success: true,
+      message: "Property occupancy updated successfully",
+      data: updatedRows[0],
+    });
+  } catch (error) {
+    console.error("Update society property occupancy error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+
+export const deleteSocietyProperty = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const propertyId = parsePositiveInt(req.params.id);
+    if (!propertyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid property ID",
+      });
+    }
+
+    const { societyId, isSuperAdmin } = ctx;
+    const [existingRows] =
+      isSuperAdmin && !societyId
+        ? await pool.query("SELECT id FROM properties WHERE id = ? LIMIT 1", [
+            propertyId,
+          ])
+        : await pool.query(
+            "SELECT id FROM properties WHERE id = ? AND society_id = ? LIMIT 1",
+            [propertyId, societyId]
+          );
+
+    if (existingRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Property not found",
+      });
+    }
+
+    await pool.query("DELETE FROM properties WHERE id = ?", [propertyId]);
+
+    return res.json({
+      success: true,
+      message: "Property deleted permanently",
+    });
+  } catch (error) {
+    console.error("Delete society property error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};

@@ -131,3 +131,151 @@ export const logout = (_req, res) => {
     message: "Logged out successfully",
   });
 };
+
+
+export const changePassword = async (req, res) => {
+  try {
+    const userId = req.user?.userId ?? req.user?.id;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Not authenticated",
+      });
+    }
+
+    const { currentPassword, newPassword, confirmPassword } = req.body || {};
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Current password, new password, and confirm password are required",
+      });
+    }
+
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be at least 6 characters",
+      });
+    }
+
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "New password and confirm password do not match",
+      });
+    }
+
+    const [rows] = await pool.query(
+      "SELECT id, password FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1",
+      [userId]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    const isMatch = await bcrypt.compare(currentPassword, rows[0].password);
+    if (!isMatch) {
+      return res.status(400).json({
+        success: false,
+        message: "Current password is incorrect",
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await pool.query("UPDATE users SET password = ? WHERE id = ?", [
+      hashedPassword,
+      userId,
+    ]);
+
+    return res.json({
+      success: true,
+      message: "Password changed successfully",
+    });
+  } catch (error) {
+    console.error("Change password error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+
+export const updateProfile = async (req, res) => {
+  try {
+    const userId = req.user?.userId ?? req.user?.id;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Not authenticated",
+      });
+    }
+
+    const { name, email, mobile, profile_image, profileImage } = req.body || {};
+    const trimmedName = String(name || "").trim();
+    const trimmedEmail = String(email || "").trim();
+    const trimmedMobile = mobile !== undefined && mobile !== null ? String(mobile).trim() : null;
+    const nextProfileImage =
+      profile_image !== undefined
+        ? profile_image
+        : profileImage !== undefined
+          ? profileImage
+          : undefined;
+
+    if (!trimmedName || !trimmedEmail) {
+      return res.status(400).json({
+        success: false,
+        message: "Name and email are required",
+      });
+    }
+
+    const [dupRows] = await pool.query(
+      "SELECT id FROM users WHERE email = ? AND id != ? AND deleted_at IS NULL LIMIT 1",
+      [trimmedEmail, userId]
+    );
+    if (dupRows.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: "Email is already in use by another account",
+      });
+    }
+
+    if (nextProfileImage !== undefined) {
+      await pool.query(
+        "UPDATE users SET name = ?, email = ?, mobile = ?, profile_image = ? WHERE id = ?",
+        [trimmedName, trimmedEmail, trimmedMobile || null, nextProfileImage || null, userId]
+      );
+    } else {
+      await pool.query(
+        "UPDATE users SET name = ?, email = ?, mobile = ? WHERE id = ?",
+        [trimmedName, trimmedEmail, trimmedMobile || null, userId]
+      );
+    }
+
+    const [updatedRows] = await pool.query(
+      `SELECT u.id, u.name, u.email, u.mobile, u.profile_image, u.role_id AS roleId, r.roleName
+       FROM users u
+       LEFT JOIN roles r ON u.role_id = r.id
+       WHERE u.id = ? AND u.deleted_at IS NULL
+       LIMIT 1`,
+      [userId]
+    );
+
+    return res.json({
+      success: true,
+      message: "Profile updated successfully",
+      user: updatedRows[0] || null,
+    });
+  } catch (error) {
+    console.error("Update profile error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};

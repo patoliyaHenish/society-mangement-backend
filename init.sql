@@ -159,115 +159,33 @@ CREATE TABLE IF NOT EXISTS properties (
         ON DELETE RESTRICT
 );
 
-CREATE TABLE IF NOT EXISTS property_residents (
+CREATE TABLE IF NOT EXISTS residents (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     society_id BIGINT UNSIGNED NOT NULL,
-    property_id BIGINT UNSIGNED NOT NULL,
-    resident_name VARCHAR(150) NOT NULL,
+    name VARCHAR(150) NOT NULL,
     mobile VARCHAR(20) NOT NULL,
-    resident_type ENUM(
-        'owner',
-        'tenant',
-        'family_member'
-    ) NOT NULL DEFAULT 'family_member',
-    is_primary_contact BOOLEAN NOT NULL DEFAULT FALSE,
-    status ENUM(
-        'active',
-        'inactive'
-    ) NOT NULL DEFAULT 'active',
-    move_in_date DATE NULL,
-    move_out_date DATE NULL,
+    email VARCHAR(150) NULL,
+    profile_image VARCHAR(500) NULL,
+    user_id BIGINT UNSIGNED NULL,
+    status ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         ON UPDATE CURRENT_TIMESTAMP,
-    INDEX idx_resident_property (society_id, property_id),
-    INDEX idx_resident_mobile (mobile),
-    INDEX idx_resident_status (society_id, status),
-    CONSTRAINT fk_resident_property
-        FOREIGN KEY (society_id, property_id)
-        REFERENCES properties(society_id, id)
-        ON DELETE RESTRICT
-);
-
-CREATE TABLE IF NOT EXISTS properties (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    society_id BIGINT UNSIGNED NOT NULL,
-    structure_id BIGINT UNSIGNED NULL,
-    property_number VARCHAR(50) NOT NULL,
-    property_type ENUM(
-        'flat',
-        'row_house',
-        'bungalow',
-        'shop',
-        'office',
-        'other'
-    ) NOT NULL DEFAULT 'flat',
-    bhk_type VARCHAR(20) NULL,
-    area DECIMAL(10,2) NULL,
-    area_unit ENUM(
-        'sq_ft',
-        'sq_m'
-    ) NOT NULL DEFAULT 'sq_ft',
-    occupancy_status ENUM(
-        'occupied',
-        'vacant'
-    ) NOT NULL DEFAULT 'vacant',
-    property_status ENUM(
-        'active',
-        'on_hold',
-        'inactive'
-    ) NOT NULL DEFAULT 'active',
-    hold_reason TEXT NULL,
-    hold_at DATETIME NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-        ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY uq_society_property (society_id, property_number),
-    UNIQUE KEY uq_property_society_id (society_id, id),
-    INDEX idx_property_society_status (society_id, property_status),
-    INDEX idx_property_structure (society_id, structure_id),
-    CONSTRAINT fk_property_society
+    UNIQUE KEY uq_resident_society_mobile (society_id, mobile),
+    UNIQUE KEY uq_resident_society_id (society_id, id),
+    INDEX idx_residents_society (society_id),
+    INDEX idx_residents_mobile (mobile),
+    INDEX idx_residents_status (status),
+    INDEX idx_residents_user (user_id),
+    CONSTRAINT fk_resident_society
         FOREIGN KEY (society_id)
         REFERENCES societies(id)
         ON DELETE RESTRICT,
-    CONSTRAINT fk_property_structure
-        FOREIGN KEY (society_id, structure_id)
-        REFERENCES society_structures(society_id, id)
-        ON DELETE RESTRICT
+    CONSTRAINT fk_resident_user
+        FOREIGN KEY (user_id)
+        REFERENCES users(id)
+        ON DELETE SET NULL
 );
-
-CREATE TABLE IF NOT EXISTS property_residents (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    society_id BIGINT UNSIGNED NOT NULL,
-    property_id BIGINT UNSIGNED NOT NULL,
-    resident_name VARCHAR(150) NOT NULL,
-    mobile VARCHAR(20) NOT NULL,
-    resident_type ENUM(
-        'owner',
-        'tenant',
-        'family_member'
-    ) NOT NULL DEFAULT 'family_member',
-    is_primary_contact BOOLEAN NOT NULL DEFAULT FALSE,
-    status ENUM(
-        'active',
-        'inactive'
-    ) NOT NULL DEFAULT 'active',
-    move_in_date DATE NULL,
-    move_out_date DATE NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-        ON UPDATE CURRENT_TIMESTAMP,
-    INDEX idx_resident_property (society_id, property_id),
-    INDEX idx_resident_mobile (mobile),
-    INDEX idx_resident_status (society_id, status),
-    CONSTRAINT fk_resident_property
-        FOREIGN KEY (society_id, property_id)
-        REFERENCES properties(society_id, id)
-        ON DELETE RESTRICT
-);
-
-ALTER TABLE property_residents
-ADD UNIQUE KEY uq_society_resident (society_id, id);
 
 CREATE TABLE IF NOT EXISTS structure_responsibilities (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -302,10 +220,142 @@ CREATE TABLE IF NOT EXISTS structure_responsibilities (
         ON DELETE RESTRICT,
     CONSTRAINT fk_responsibility_resident
         FOREIGN KEY (society_id, resident_id)
-        REFERENCES property_residents(society_id, id)
+        REFERENCES residents(society_id, id)
         ON DELETE RESTRICT
 );
 
 ALTER TABLE societies
     DROP COLUMN IF EXISTS description,
     DROP COLUMN IF EXISTS logo;
+
+
+-- Property Management updates: notes column and occupancy/type indexes
+ALTER TABLE properties
+    ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER hold_at,
+    ADD INDEX IF NOT EXISTS idx_property_society_occupancy (society_id, occupancy_status),
+    ADD INDEX IF NOT EXISTS idx_property_society_type (society_id, property_type);
+
+
+-- Property Management updates: individual floors for Row House and Bungalow properties
+CREATE TABLE IF NOT EXISTS property_floors (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    society_id BIGINT UNSIGNED NOT NULL,
+    property_id BIGINT UNSIGNED NOT NULL,
+    floor_name VARCHAR(100) NOT NULL,
+    display_order INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_property_floor_name (society_id, property_id, floor_name),
+    INDEX idx_property_floors_society_property (society_id, property_id),
+    CONSTRAINT fk_property_floor_property
+        FOREIGN KEY (society_id, property_id)
+        REFERENCES properties(society_id, id)
+        ON DELETE RESTRICT
+);
+
+-- Society theme color
+ALTER TABLE societies
+    ADD COLUMN IF NOT EXISTS theme_color VARCHAR(30) NULL DEFAULT 'emerald';
+
+-- B. property_owners: Stores primary owners and co-owners with history
+CREATE TABLE IF NOT EXISTS property_owners (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    society_id BIGINT UNSIGNED NOT NULL,
+    property_id BIGINT UNSIGNED NOT NULL,
+    resident_id BIGINT UNSIGNED NOT NULL,
+    ownership_type ENUM('primary', 'co_owner') NOT NULL DEFAULT 'primary',
+    ownership_percentage DECIMAL(5,2) NOT NULL DEFAULT 100.00,
+    start_date DATE NOT NULL,
+    end_date DATE NULL,
+    status ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_po_society_property (society_id, property_id),
+    INDEX idx_po_resident (resident_id),
+    INDEX idx_po_status (status),
+    INDEX idx_po_ownership_type (ownership_type),
+    CONSTRAINT chk_po_percentage
+        CHECK (ownership_percentage > 0 AND ownership_percentage <= 100),
+    CONSTRAINT fk_po_property
+        FOREIGN KEY (society_id, property_id)
+        REFERENCES properties(society_id, id)
+        ON DELETE RESTRICT,
+    CONSTRAINT fk_po_resident
+        FOREIGN KEY (society_id, resident_id)
+        REFERENCES residents(society_id, id)
+        ON DELETE RESTRICT
+);
+
+-- C. property_tenants: Stores tenant records separately from owners
+CREATE TABLE IF NOT EXISTS property_tenants (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    society_id BIGINT UNSIGNED NOT NULL,
+    property_id BIGINT UNSIGNED NOT NULL,
+    resident_id BIGINT UNSIGNED NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NULL,
+    agreement_file VARCHAR(500) NULL,
+    security_deposit DECIMAL(12,2) NULL,
+    monthly_rent DECIMAL(12,2) NULL,
+    status ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_pt_society_property (society_id, property_id),
+    INDEX idx_pt_resident (resident_id),
+    INDEX idx_pt_status (status),
+    CONSTRAINT fk_pt_property
+        FOREIGN KEY (society_id, property_id)
+        REFERENCES properties(society_id, id)
+        ON DELETE RESTRICT,
+    CONSTRAINT fk_pt_resident
+        FOREIGN KEY (society_id, resident_id)
+        REFERENCES residents(society_id, id)
+        ON DELETE RESTRICT
+);
+
+-- D. property_family_members: Stores family-member associations
+CREATE TABLE IF NOT EXISTS property_family_members (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    society_id BIGINT UNSIGNED NOT NULL,
+    property_id BIGINT UNSIGNED NOT NULL,
+    resident_id BIGINT UNSIGNED NOT NULL,
+    related_to_resident_id BIGINT UNSIGNED NOT NULL,
+    relationship ENUM(
+        'father',
+        'mother',
+        'son',
+        'daughter',
+        'spouse',
+        'brother',
+        'sister',
+        'other'
+    ) NOT NULL DEFAULT 'other',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_pfm_association (society_id, property_id, resident_id, related_to_resident_id),
+    INDEX idx_pfm_society_property (society_id, property_id),
+    INDEX idx_pfm_resident (resident_id),
+    INDEX idx_pfm_related_resident (related_to_resident_id),
+    CONSTRAINT fk_pfm_property
+        FOREIGN KEY (society_id, property_id)
+        REFERENCES properties(society_id, id)
+        ON DELETE RESTRICT,
+    CONSTRAINT fk_pfm_resident
+        FOREIGN KEY (society_id, resident_id)
+        REFERENCES residents(society_id, id)
+        ON DELETE RESTRICT,
+    CONSTRAINT fk_pfm_related_resident
+        FOREIGN KEY (society_id, related_to_resident_id)
+        REFERENCES residents(society_id, id)
+        ON DELETE RESTRICT
+);
+
+-- Resident Management additional profile fields
+ALTER TABLE residents
+    ADD COLUMN IF NOT EXISTS residential_address TEXT NULL AFTER profile_image,
+    ADD COLUMN IF NOT EXISTS move_in_date DATE NULL AFTER residential_address,
+    ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER move_in_date;

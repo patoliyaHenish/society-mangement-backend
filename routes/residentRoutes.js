@@ -8,6 +8,7 @@ import {
   checkDuplicateResident,
   createResident,
   deleteResident,
+  restoreResident,
   endPropertyOwnership,
   exportResidents,
   getPropertyResidentsOptions,
@@ -107,6 +108,11 @@ router.patch(
   "/:id/status",
   authorizePermission("resident.change_status"),
   updateResidentStatus
+);
+router.patch(
+  "/:id/restore",
+  authorizePermission("resident.delete"),
+  restoreResident
 );
 router.delete(
   "/:id",

@@ -66,7 +66,11 @@ INSERT INTO permissions (permissionName, description) VALUES
   ('family_member.create', 'Add property family member'),
   ('family_member.update', 'Update property family member'),
   ('family_member.change_status', 'Change family member status'),
-  ('activity_history.view', 'View resident and property activity history')
+  ('activity_history.view', 'View resident and property activity history'),
+  ('societies.restore', 'Restore deleted societies'),
+  ('societies.permanent_delete', 'Permanently delete societies'),
+  ('society_structure.restore', 'Restore deleted society structures'),
+  ('society_structure.permanent_delete', 'Permanently delete society structures')
 ON DUPLICATE KEY UPDATE
   description = VALUES(description);
 

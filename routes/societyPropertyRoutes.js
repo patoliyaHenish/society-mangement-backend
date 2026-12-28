@@ -2,6 +2,7 @@ import express from "express";
 import {
   createSocietyProperty,
   deleteSocietyProperty,
+  restoreSocietyProperty,
   getSocietyProperties,
   getSocietyPropertyById,
   updateSocietyProperty,
@@ -60,6 +61,12 @@ router.patch(
   authorizePermission("society_property.change_occupancy"),
   validate(updateSocietyPropertyOccupancySchema),
   updateSocietyPropertyOccupancy
+);
+
+router.patch(
+  "/:id/restore",
+  authorizePermission("society_property.delete"),
+  restoreSocietyProperty
 );
 
 router.delete(

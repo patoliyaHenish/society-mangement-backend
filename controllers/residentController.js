@@ -77,7 +77,8 @@ export const getResidents = async (req, res) => {
     }
 
     const { societyId } = ctx;
-    const showArchived = req.query.archived === "true";
+    const showArchived =
+      req.query.archived === "true" || req.query.show_deleted === "true";
     const deletedCondition = showArchived
       ? "r.deleted_at IS NOT NULL"
       : "r.deleted_at IS NULL";
@@ -103,6 +104,7 @@ export const getResidents = async (req, res) => {
         r.status_updated_at,
         r.created_at,
         r.updated_at,
+        r.deleted_at,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -138,6 +140,7 @@ export const getResidents = async (req, res) => {
         r.status_updated_at,
         r.created_at,
         r.updated_at,
+        r.deleted_at,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -173,6 +176,7 @@ export const getResidents = async (req, res) => {
         r.status_updated_at,
         r.created_at,
         r.updated_at,
+        r.deleted_at,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -208,6 +212,7 @@ export const getResidents = async (req, res) => {
         r.status_updated_at,
         r.created_at,
         r.updated_at,
+        r.deleted_at,
         NULL AS property_id,
         NULL AS property_number,
         NULL AS property_type,
@@ -303,9 +308,15 @@ export const getResidents = async (req, res) => {
       conditions.push("t.mobile LIKE ?");
       params.push(`%${String(req.query.mobile).trim()}%`);
     }
-    if (req.query.created_at && String(req.query.created_at).trim()) {
-      conditions.push("DATE(t.created_at) = ?");
-      params.push(String(req.query.created_at).trim());
+    if (req.query.deleted_at && String(req.query.deleted_at).trim()) {
+      conditions.push("DATE(t.deleted_at) = ?");
+      params.push(String(req.query.deleted_at).trim());
+    }
+    if (req.query.deleted_by && String(req.query.deleted_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users du WHERE du.id = t.deleted_by AND du.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.deleted_by).trim()}%`);
     }
     if (req.query.updated_at && String(req.query.updated_at).trim()) {
       conditions.push("DATE(t.updated_at) = ?");
@@ -500,15 +511,17 @@ export const createResident = async (req, res) => {
       }
 
       const [dupRows] = await conn.query(
-        "SELECT id FROM residents WHERE society_id = ? AND mobile = ? LIMIT 1",
+        "SELECT id, deleted_at, is_deleted FROM residents WHERE society_id = ? AND mobile = ? LIMIT 1",
         [societyId, String(mobile).trim()]
       );
       if (dupRows.length > 0) {
         await conn.rollback();
+        const isDeleted = Boolean(dupRows[0].deleted_at || dupRows[0].is_deleted);
         return res.status(409).json({
           success: false,
-          message:
-            "A resident with this mobile number already exists in this society",
+          message: isDeleted
+            ? "A resident with this mobile number already exists in this society (in deleted records). You can restore it from Show Deleted."
+            : "A resident with this mobile number already exists in this society",
         });
       }
 
@@ -748,14 +761,16 @@ export const updateResident = async (req, res) => {
 
     if (nextMobile !== existing.mobile) {
       const [dupRows] = await pool.query(
-        "SELECT id FROM residents WHERE society_id = ? AND mobile = ? AND id != ? LIMIT 1",
+        "SELECT id, deleted_at, is_deleted FROM residents WHERE society_id = ? AND mobile = ? AND id != ? LIMIT 1",
         [existing.society_id, nextMobile, residentId]
       );
       if (dupRows.length > 0) {
+        const isDeleted = Boolean(dupRows[0].deleted_at || dupRows[0].is_deleted);
         return res.status(409).json({
           success: false,
-          message:
-            "A resident with this mobile number already exists in this society",
+          message: isDeleted
+            ? "A resident with this mobile number already exists in this society (in deleted records). You can restore it from Show Deleted."
+            : "A resident with this mobile number already exists in this society",
         });
       }
     }
@@ -1322,24 +1337,36 @@ export const deleteResident = async (req, res) => {
       });
     }
 
-    const conn = await pool.getConnection();
-    try {
-      await conn.beginTransaction();
-      await conn.query("DELETE FROM property_family_members WHERE resident_id = ? OR related_to_resident_id = ?", [residentId, residentId]);
-      await conn.query("DELETE FROM property_owners WHERE resident_id = ?", [residentId]);
-      await conn.query("DELETE FROM property_tenants WHERE resident_id = ?", [residentId]);
-      await conn.query("DELETE FROM residents WHERE id = ?", [residentId]);
-      await conn.commit();
-    } catch (txErr) {
-      await conn.rollback();
-      throw txErr;
-    } finally {
-      conn.release();
+    const permanent = req.query.permanent === "true" || req.body?.permanent === true;
+    const deletedBy = req.user?.userId ?? req.user?.id ?? null;
+
+    if (permanent) {
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        await conn.query("DELETE FROM property_family_members WHERE resident_id = ? OR related_to_resident_id = ?", [residentId, residentId]);
+        await conn.query("DELETE FROM property_owners WHERE resident_id = ?", [residentId]);
+        await conn.query("DELETE FROM property_tenants WHERE resident_id = ?", [residentId]);
+        await conn.query("DELETE FROM residents WHERE id = ?", [residentId]);
+        await conn.commit();
+      } catch (txErr) {
+        await conn.rollback();
+        throw txErr;
+      } finally {
+        conn.release();
+      }
+    } else {
+      await pool.query(
+        "UPDATE residents SET status = 'inactive', is_deleted = TRUE, deleted_at = CURRENT_TIMESTAMP, deleted_by = ? WHERE id = ?",
+        [deletedBy, residentId]
+      );
     }
 
     return res.json({
       success: true,
-      message: "Resident deleted permanently",
+      message: permanent
+        ? "Resident deleted permanently"
+        : "Resident deactivated and marked as deleted",
     });
   } catch (error) {
     console.error("Delete resident error:", error);
@@ -1395,9 +1422,15 @@ export const searchResidents = async (req, res) => {
       conditions.push("t.mobile LIKE ?");
       params.push(`%${String(req.query.mobile).trim()}%`);
     }
-    if (req.query.created_at && String(req.query.created_at).trim()) {
-      conditions.push("DATE(t.created_at) = ?");
-      params.push(String(req.query.created_at).trim());
+    if (req.query.deleted_at && String(req.query.deleted_at).trim()) {
+      conditions.push("DATE(t.deleted_at) = ?");
+      params.push(String(req.query.deleted_at).trim());
+    }
+    if (req.query.deleted_by && String(req.query.deleted_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users du WHERE du.id = t.deleted_by AND du.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.deleted_by).trim()}%`);
     }
     if (req.query.updated_at && String(req.query.updated_at).trim()) {
       conditions.push("DATE(t.updated_at) = ?");
@@ -1965,6 +1998,7 @@ export const exportResidents = async (req, res) => {
         r.status_updated_at,
         r.created_at,
         r.updated_at,
+        r.deleted_at,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -2004,6 +2038,7 @@ export const exportResidents = async (req, res) => {
         r.status_updated_at,
         r.created_at,
         r.updated_at,
+        r.deleted_at,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -2043,6 +2078,7 @@ export const exportResidents = async (req, res) => {
         r.status_updated_at,
         r.created_at,
         r.updated_at,
+        r.deleted_at,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -2083,6 +2119,7 @@ export const exportResidents = async (req, res) => {
         r.status_updated_at,
         r.created_at,
         r.updated_at,
+        r.deleted_at,
         NULL AS property_id,
         NULL AS property_number,
         NULL AS property_type,
@@ -2183,9 +2220,15 @@ export const exportResidents = async (req, res) => {
       conditions.push("t.mobile LIKE ?");
       params.push(`%${String(req.query.mobile).trim()}%`);
     }
-    if (req.query.created_at && String(req.query.created_at).trim()) {
-      conditions.push("DATE(t.created_at) = ?");
-      params.push(String(req.query.created_at).trim());
+    if (req.query.deleted_at && String(req.query.deleted_at).trim()) {
+      conditions.push("DATE(t.deleted_at) = ?");
+      params.push(String(req.query.deleted_at).trim());
+    }
+    if (req.query.deleted_by && String(req.query.deleted_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users du WHERE du.id = t.deleted_by AND du.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.deleted_by).trim()}%`);
     }
     if (req.query.updated_at && String(req.query.updated_at).trim()) {
       conditions.push("DATE(t.updated_at) = ?");
@@ -2435,6 +2478,37 @@ export const checkDuplicateResident = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Check duplicate resident error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const restoreResident = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    }
+    const residentId = parsePositiveInt(req.params.id);
+    if (!residentId) {
+      return res.status(400).json({ success: false, message: "Invalid resident ID" });
+    }
+    const { societyId, isSuperAdmin } = ctx;
+    const [result] =
+      isSuperAdmin && !societyId
+        ? await pool.query(
+            "UPDATE residents SET status = 'active', is_deleted = FALSE, deleted_at = NULL, deleted_by = NULL WHERE id = ? AND deleted_at IS NOT NULL",
+            [residentId]
+          )
+        : await pool.query(
+            "UPDATE residents SET status = 'active', is_deleted = FALSE, deleted_at = NULL, deleted_by = NULL WHERE id = ? AND society_id = ? AND deleted_at IS NOT NULL",
+            [residentId, societyId]
+          );
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ success: false, message: "Deleted resident not found" });
+    }
+    return res.json({ success: true, message: "Resident restored successfully" });
+  } catch (error) {
+    console.error("Restore resident error:", error);
     return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };

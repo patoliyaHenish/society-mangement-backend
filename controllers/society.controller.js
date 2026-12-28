@@ -6,7 +6,10 @@ export const getSocieties = async (req, res) => {
     const limit = Math.max(1, parseInt(req.query.limit, 10) || 10);
     const offset = (page - 1) * limit;
 
-    const conditions = ["s.deleted_at IS NULL"];
+    const showDeleted = req.query.show_deleted === "true";
+    const conditions = [
+      showDeleted ? "s.deleted_at IS NOT NULL" : "s.deleted_at IS NULL",
+    ];
     const params = [];
 
     const likeFields = [
@@ -21,6 +24,7 @@ export const getSocieties = async (req, res) => {
       ["admin_name", "a.name"],
       ["admin_email", "a.email"],
       ["admin_mobile", "a.mobile"],
+      ["deleted_by", "du.name"],
     ];
 
     for (const [paramKey, col] of likeFields) {
@@ -51,6 +55,7 @@ export const getSocieties = async (req, res) => {
       ["status_updated_at", "s.status_updated_at"],
       ["created_at", "s.created_at"],
       ["updated_at", "s.updated_at"],
+      ["deleted_at", "s.deleted_at"],
       ["admin_status_updated_at", "a.status_updated_at"],
       ["admin_created_at", "a.created_at"],
       ["admin_updated_at", "a.updated_at"],
@@ -69,6 +74,7 @@ export const getSocieties = async (req, res) => {
     const [countRows] = await pool.query(
       `SELECT COUNT(*) AS total
        FROM societies s
+       LEFT JOIN users du ON s.deleted_by = du.id
        LEFT JOIN roles ar ON ar.roleName = 'resident_owner'
        LEFT JOIN users a ON a.society_id = s.id AND a.role_id = ar.id AND a.deleted_at IS NULL
        WHERE ${whereClause}`,
@@ -77,13 +83,14 @@ export const getSocieties = async (req, res) => {
     const total = countRows[0]?.total || 0;
 
     const [rows] = await pool.query(
-      `SELECT s.*, u.name AS created_by_name,
+      `SELECT s.*, u.name AS created_by_name, du.name AS deleted_by_name,
               a.id AS admin_id, a.name AS admin_name, a.email AS admin_email,
               a.mobile AS admin_mobile, a.status AS admin_status,
               a.status_updated_at AS admin_status_updated_at,
               a.created_at AS admin_created_at, a.updated_at AS admin_updated_at
        FROM societies s
        LEFT JOIN users u ON s.created_by = u.id
+       LEFT JOIN users du ON s.deleted_by = du.id
        LEFT JOIN roles ar ON ar.roleName = 'resident_owner'
        LEFT JOIN users a ON a.society_id = s.id AND a.role_id = ar.id AND a.deleted_at IS NULL
        WHERE ${whereClause}
@@ -403,6 +410,17 @@ export const updateSociety = async (req, res) => {
 export const deleteSociety = async (req, res) => {
   try {
     const { id } = req.params;
+    const permanent = req.query.permanent === "true" || req.body?.permanent === true;
+    if (permanent) {
+      const userPerms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+      if (!userPerms.includes("societies.permanent_delete")) {
+        return res.status(403).json({
+          success: false,
+          message: "Forbidden: missing societies.permanent_delete permission",
+        });
+      }
+    }
+    const deletedBy = req.user?.userId ?? req.user?.id ?? null;
 
     const [structureRows] = await pool.query(
       "SELECT id FROM society_structures WHERE society_id = ? LIMIT 1",
@@ -416,10 +434,12 @@ export const deleteSociety = async (req, res) => {
       });
     }
 
-    const [result] = await pool.query(
-      "UPDATE societies SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL",
-      [id]
-    );
+    const [result] = permanent
+      ? await pool.query("DELETE FROM societies WHERE id = ?", [id])
+      : await pool.query(
+          "UPDATE societies SET status = 'inactive', is_deleted = TRUE, deleted_at = CURRENT_TIMESTAMP, deleted_by = ? WHERE id = ? AND deleted_at IS NULL",
+          [deletedBy, id]
+        );
 
     if (result.affectedRows === 0) {
       return res.status(404).json({
@@ -430,7 +450,9 @@ export const deleteSociety = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "Society deleted successfully",
+      message: permanent
+        ? "Society deleted permanently"
+        : "Society deactivated and marked as deleted",
     });
   } catch (error) {
     console.error("Delete society error:", error);
@@ -438,5 +460,22 @@ export const deleteSociety = async (req, res) => {
       success: false,
       message: "Internal server error",
     });
+  }
+};
+
+export const restoreSociety = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const [result] = await pool.query(
+      "UPDATE societies SET status = 'active', is_deleted = FALSE, deleted_at = NULL, deleted_by = NULL WHERE id = ? AND deleted_at IS NOT NULL",
+      [id]
+    );
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ success: false, message: "Deleted society not found" });
+    }
+    return res.status(200).json({ success: true, message: "Society restored successfully" });
+  } catch (error) {
+    console.error("Restore society error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };

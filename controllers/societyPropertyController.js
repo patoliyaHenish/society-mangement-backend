@@ -180,8 +180,22 @@ export const getSocietyProperties = async (req, res) => {
     const limit = Math.max(1, parseInt(req.query.limit, 10) || 10);
     const offset = (page - 1) * limit;
 
-    const conditions = [];
+    const showDeleted = req.query.show_deleted === "true";
+    const conditions = [
+      showDeleted ? "p.deleted_at IS NOT NULL" : "p.deleted_at IS NULL",
+    ];
     const params = [];
+
+    if (req.query.deleted_at && String(req.query.deleted_at).trim()) {
+      conditions.push("DATE(p.deleted_at) = ?");
+      params.push(String(req.query.deleted_at).trim());
+    }
+    if (req.query.deleted_by && String(req.query.deleted_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users du WHERE du.id = p.deleted_by AND du.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.deleted_by).trim()}%`);
+    }
 
     if (societyId) {
       conditions.push("p.society_id = ?");
@@ -968,11 +982,23 @@ export const deleteSocietyProperty = async (req, res) => {
       });
     }
 
-    await pool.query("DELETE FROM properties WHERE id = ?", [propertyId]);
+    const permanent = req.query.permanent === "true" || req.body?.permanent === true;
+    const deletedBy = req.user?.userId ?? req.user?.id ?? null;
+
+    if (permanent) {
+      await pool.query("DELETE FROM properties WHERE id = ?", [propertyId]);
+    } else {
+      await pool.query(
+        "UPDATE properties SET property_status = 'inactive', is_deleted = TRUE, deleted_at = CURRENT_TIMESTAMP, deleted_by = ? WHERE id = ?",
+        [deletedBy, propertyId]
+      );
+    }
 
     return res.json({
       success: true,
-      message: "Property deleted permanently",
+      message: permanent
+        ? "Property deleted permanently"
+        : "Property deactivated and marked as deleted",
     });
   } catch (error) {
     console.error("Delete society property error:", error);
@@ -980,5 +1006,36 @@ export const deleteSocietyProperty = async (req, res) => {
       success: false,
       message: "Internal server error",
     });
+  }
+};
+
+export const restoreSocietyProperty = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    }
+    const propertyId = parsePositiveInt(req.params.id);
+    if (!propertyId) {
+      return res.status(400).json({ success: false, message: "Invalid property ID" });
+    }
+    const { societyId, isSuperAdmin } = ctx;
+    const [result] =
+      isSuperAdmin && !societyId
+        ? await pool.query(
+            "UPDATE properties SET property_status = 'active', is_deleted = FALSE, deleted_at = NULL, deleted_by = NULL WHERE id = ? AND deleted_at IS NOT NULL",
+            [propertyId]
+          )
+        : await pool.query(
+            "UPDATE properties SET property_status = 'active', is_deleted = FALSE, deleted_at = NULL, deleted_by = NULL WHERE id = ? AND society_id = ? AND deleted_at IS NOT NULL",
+            [propertyId, societyId]
+          );
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ success: false, message: "Deleted property not found" });
+    }
+    return res.json({ success: true, message: "Property restored successfully" });
+  } catch (error) {
+    console.error("Restore society property error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };

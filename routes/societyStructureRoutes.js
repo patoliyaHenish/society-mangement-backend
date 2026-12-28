@@ -2,6 +2,7 @@ import express from "express";
 import {
   createSocietyStructure,
   deleteSocietyStructure,
+  restoreSocietyStructure,
   getSocietyOptions,
   getStructureOptions,
   getSocietyStructureById,
@@ -74,6 +75,12 @@ router.patch(
   authorizePermission("society_structure.change_status"),
   validate(updateSocietyStructureStatusSchema),
   updateSocietyStructureStatus
+);
+
+router.patch(
+  "/:id/restore",
+  authorizePermission("society_structure.restore"),
+  restoreSocietyStructure
 );
 
 router.delete(

@@ -4,6 +4,7 @@ import {
   deleteSociety,
   getSocieties,
   getSocietyById,
+  restoreSociety,
   updateSociety,
 } from "../controllers/society.controller.js";
 import { authenticate } from "../middleware/auth.middleware.js";
@@ -32,6 +33,7 @@ router.put(
   validate(updateSocietySchema),
   updateSociety
 );
+router.patch("/:id/restore", authorizePermission("societies.restore"), restoreSociety);
 router.delete("/:id", authorizePermission("societies.delete"), deleteSociety);
 
 export default router;

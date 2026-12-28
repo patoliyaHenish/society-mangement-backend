@@ -6,6 +6,10 @@ import permissionRoutes from "./permission.route.js";
 import societyStructureRoutes from "./societyStructureRoutes.js";
 import societyPropertyRoutes from "./societyPropertyRoutes.js";
 import residentRoutes from "./residentRoutes.js";
+import ownershipRoutes from "./ownershipRoutes.js";
+import tenantRoutes from "./tenantRoutes.js";
+import familyMemberRoutes from "./familyMemberRoutes.js";
+import activityHistoryRoutes from "./activityHistoryRoutes.js";
 
 const router = express.Router();
 
@@ -16,5 +20,9 @@ router.use("/permissions", permissionRoutes);
 router.use("/society-structures", societyStructureRoutes);
 router.use("/society-properties", societyPropertyRoutes);
 router.use("/residents", residentRoutes);
+router.use("/ownerships", ownershipRoutes);
+router.use("/tenants", tenantRoutes);
+router.use("/family-members", familyMemberRoutes);
+router.use("/activity-history", activityHistoryRoutes);
 
 export default router;

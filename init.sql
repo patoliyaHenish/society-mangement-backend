@@ -359,3 +359,145 @@ ALTER TABLE residents
     ADD COLUMN IF NOT EXISTS residential_address TEXT NULL AFTER profile_image,
     ADD COLUMN IF NOT EXISTS move_in_date DATE NULL AFTER residential_address,
     ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER move_in_date;
+
+ALTER TABLE residents
+    DROP COLUMN IF EXISTS profile_image;
+
+ALTER TABLE property_tenants
+    MODIFY COLUMN status ENUM('active', 'completed', 'terminated', 'inactive') NOT NULL DEFAULT 'active';
+
+ALTER TABLE property_family_members
+    ADD COLUMN IF NOT EXISTS status ENUM('active', 'inactive') NOT NULL DEFAULT 'active' AFTER relationship,
+    ADD COLUMN IF NOT EXISTS start_date DATE NULL AFTER status,
+    ADD COLUMN IF NOT EXISTS end_date DATE NULL AFTER start_date,
+    ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER end_date;
+
+CREATE TABLE IF NOT EXISTS resident_activity_logs (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    society_id BIGINT UNSIGNED NOT NULL,
+    resident_id BIGINT UNSIGNED NULL,
+    action VARCHAR(100) NOT NULL,
+    entity_type VARCHAR(100) NOT NULL,
+    entity_id BIGINT UNSIGNED NULL,
+    old_values JSON NULL,
+    new_values JSON NULL,
+    performed_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_ral_society (society_id),
+    INDEX idx_ral_resident (resident_id),
+    INDEX idx_ral_created_at (created_at),
+    CONSTRAINT fk_ral_society
+        FOREIGN KEY (society_id)
+        REFERENCES societies(id)
+        ON DELETE RESTRICT,
+    CONSTRAINT fk_ral_resident
+        FOREIGN KEY (resident_id)
+        REFERENCES residents(id)
+        ON DELETE SET NULL,
+    CONSTRAINT fk_ral_performed_by
+        FOREIGN KEY (performed_by)
+        REFERENCES users(id)
+        ON DELETE SET NULL
+);
+
+ALTER TABLE property_tenants
+    MODIFY COLUMN status ENUM('active', 'completed', 'terminated', 'inactive') NOT NULL DEFAULT 'active';
+
+ALTER TABLE property_family_members
+    ADD COLUMN IF NOT EXISTS status ENUM('active', 'inactive') NOT NULL DEFAULT 'active' AFTER relationship,
+    ADD COLUMN IF NOT EXISTS start_date DATE NULL AFTER status,
+    ADD COLUMN IF NOT EXISTS end_date DATE NULL AFTER start_date,
+    ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER end_date;
+
+CREATE TABLE IF NOT EXISTS resident_activity_logs (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    society_id BIGINT UNSIGNED NOT NULL,
+    resident_id BIGINT UNSIGNED NULL,
+    action VARCHAR(100) NOT NULL,
+    entity_type VARCHAR(100) NOT NULL,
+    entity_id BIGINT UNSIGNED NULL,
+    old_values JSON NULL,
+    new_values JSON NULL,
+    performed_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_ral_society (society_id),
+    INDEX idx_ral_resident (resident_id),
+    INDEX idx_ral_created_at (created_at),
+    CONSTRAINT fk_ral_society
+        FOREIGN KEY (society_id)
+        REFERENCES societies(id)
+        ON DELETE RESTRICT,
+    CONSTRAINT fk_ral_resident
+        FOREIGN KEY (resident_id)
+        REFERENCES residents(id)
+        ON DELETE SET NULL,
+    CONSTRAINT fk_ral_performed_by
+        FOREIGN KEY (performed_by)
+        REFERENCES users(id)
+        ON DELETE SET NULL
+);
+
+-- Resident Management Upgrade (001_resident_management_upgrade.sql)
+ALTER TABLE residents
+    ADD COLUMN IF NOT EXISTS resident_code VARCHAR(50) NULL AFTER user_id,
+    ADD COLUMN IF NOT EXISTS profile_image VARCHAR(500) NULL AFTER email,
+    ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP NULL AFTER updated_at;
+
+ALTER TABLE property_owners
+    MODIFY COLUMN ownership_percentage DECIMAL(5,2) NULL DEFAULT NULL,
+    MODIFY COLUMN status ENUM('active', 'ended', 'inactive') NOT NULL DEFAULT 'active',
+    ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER status;
+
+ALTER TABLE property_tenants
+    ADD COLUMN IF NOT EXISTS tenant_type ENUM('primary_tenant', 'additional_tenant') NOT NULL DEFAULT 'primary_tenant' AFTER resident_id,
+    MODIFY COLUMN status ENUM('active', 'completed', 'terminated', 'inactive') NOT NULL DEFAULT 'active',
+    ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER status;
+
+ALTER TABLE property_family_members
+    MODIFY COLUMN related_to_resident_id BIGINT UNSIGNED NULL,
+    MODIFY COLUMN relationship ENUM(
+        'father',
+        'mother',
+        'husband',
+        'wife',
+        'son',
+        'daughter',
+        'spouse',
+        'brother',
+        'sister',
+        'other'
+    ) NOT NULL DEFAULT 'other',
+    ADD COLUMN IF NOT EXISTS custom_relationship VARCHAR(100) NULL AFTER relationship,
+    ADD COLUMN IF NOT EXISTS status ENUM('active', 'inactive') NOT NULL DEFAULT 'active' AFTER custom_relationship,
+    ADD COLUMN IF NOT EXISTS start_date DATE NULL AFTER status,
+    ADD COLUMN IF NOT EXISTS end_date DATE NULL AFTER start_date,
+    ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER end_date;
+
+ALTER TABLE resident_activity_logs
+    ADD COLUMN IF NOT EXISTS description TEXT NULL AFTER entity_id;
+
+-- Add status_updated_at to society_structures if missing
+ALTER TABLE society_structures ADD COLUMN IF NOT EXISTS status_updated_at DATETIME NULL;
+
+-- Add status_updated_at and occupancy_updated_at to properties
+ALTER TABLE properties ADD COLUMN status_updated_at DATETIME NULL;
+ALTER TABLE properties ADD COLUMN occupancy_updated_at DATETIME NULL;
+
+-- Remove residential_address from residents
+ALTER TABLE residents DROP COLUMN residential_address;
+
+-- Add status_updated_at to residents
+ALTER TABLE residents ADD COLUMN status_updated_at DATETIME NULL;
+
+-- Replace residents.name with first_name and last_name
+ALTER TABLE residents
+  ADD COLUMN first_name VARCHAR(100) NOT NULL DEFAULT '' AFTER society_id,
+  ADD COLUMN last_name VARCHAR(100) NULL AFTER first_name;
+
+UPDATE residents
+SET
+  first_name = SUBSTRING_INDEX(TRIM(name), ' ', 1),
+  last_name = NULLIF(TRIM(SUBSTRING(TRIM(name), LENGTH(SUBSTRING_INDEX(TRIM(name), ' ', 1)) + 1)), '')
+WHERE name IS NOT NULL;
+
+ALTER TABLE residents DROP COLUMN name;

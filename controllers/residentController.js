@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs";
 import pool from "../config/db.js";
 
 const parsePositiveInt = (value) => {
@@ -76,8 +77,12 @@ export const getResidents = async (req, res) => {
     }
 
     const { societyId } = ctx;
+    const showArchived = req.query.archived === "true";
+    const deletedCondition = showArchived
+      ? "r.deleted_at IS NOT NULL"
+      : "r.deleted_at IS NULL";
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.max(1, parseInt(req.query.limit, 10) || 10);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
     const offset = (page - 1) * limit;
 
     const baseUnion = `
@@ -87,14 +92,15 @@ export const getResidents = async (req, res) => {
         r.society_id,
         s.name AS society_name,
         s.society_code,
-        r.name,
+        r.first_name,
+        r.last_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
         r.email,
-        r.profile_image,
-        r.residential_address,
         r.move_in_date,
         r.notes,
         r.status,
+        r.status_updated_at,
         r.created_at,
         r.updated_at,
         p.id AS property_id,
@@ -109,7 +115,7 @@ export const getResidents = async (req, res) => {
         NULL AS tenancy_status,
         po.status AS relation_status
       FROM property_owners po
-      INNER JOIN residents r ON po.resident_id = r.id
+      INNER JOIN residents r ON po.resident_id = r.id AND ${deletedCondition}
       INNER JOIN societies s ON r.society_id = s.id
       INNER JOIN properties p ON po.property_id = p.id
 
@@ -121,14 +127,15 @@ export const getResidents = async (req, res) => {
         r.society_id,
         s.name AS society_name,
         s.society_code,
-        r.name,
+        r.first_name,
+        r.last_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
         r.email,
-        r.profile_image,
-        r.residential_address,
         r.move_in_date,
         r.notes,
         r.status,
+        r.status_updated_at,
         r.created_at,
         r.updated_at,
         p.id AS property_id,
@@ -143,7 +150,7 @@ export const getResidents = async (req, res) => {
         pt.status AS tenancy_status,
         pt.status AS relation_status
       FROM property_tenants pt
-      INNER JOIN residents r ON pt.resident_id = r.id
+      INNER JOIN residents r ON pt.resident_id = r.id AND ${deletedCondition}
       INNER JOIN societies s ON r.society_id = s.id
       INNER JOIN properties p ON pt.property_id = p.id
 
@@ -155,14 +162,15 @@ export const getResidents = async (req, res) => {
         r.society_id,
         s.name AS society_name,
         s.society_code,
-        r.name,
+        r.first_name,
+        r.last_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
         r.email,
-        r.profile_image,
-        r.residential_address,
         r.move_in_date,
         r.notes,
         r.status,
+        r.status_updated_at,
         r.created_at,
         r.updated_at,
         p.id AS property_id,
@@ -177,7 +185,7 @@ export const getResidents = async (req, res) => {
         NULL AS tenancy_status,
         'active' AS relation_status
       FROM property_family_members pfm
-      INNER JOIN residents r ON pfm.resident_id = r.id
+      INNER JOIN residents r ON pfm.resident_id = r.id AND ${deletedCondition}
       INNER JOIN societies s ON r.society_id = s.id
       INNER JOIN properties p ON pfm.property_id = p.id
 
@@ -189,14 +197,15 @@ export const getResidents = async (req, res) => {
         r.society_id,
         s.name AS society_name,
         s.society_code,
-        r.name,
+        r.first_name,
+        r.last_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
         r.email,
-        r.profile_image,
-        r.residential_address,
         r.move_in_date,
         r.notes,
         r.status,
+        r.status_updated_at,
         r.created_at,
         r.updated_at,
         NULL AS property_id,
@@ -212,7 +221,8 @@ export const getResidents = async (req, res) => {
         NULL AS relation_status
       FROM residents r
       INNER JOIN societies s ON r.society_id = s.id
-      WHERE NOT EXISTS (SELECT 1 FROM property_owners po WHERE po.resident_id = r.id)
+      WHERE ${deletedCondition}
+        AND NOT EXISTS (SELECT 1 FROM property_owners po WHERE po.resident_id = r.id)
         AND NOT EXISTS (SELECT 1 FROM property_tenants pt WHERE pt.resident_id = r.id)
         AND NOT EXISTS (SELECT 1 FROM property_family_members pfm WHERE pfm.resident_id = r.id)
     `;
@@ -271,6 +281,43 @@ export const getResidents = async (req, res) => {
         "(t.name LIKE ? OR t.mobile LIKE ? OR t.email LIKE ? OR t.property_number LIKE ?)"
       );
       params.push(q, q, q, q);
+    }
+
+    if (req.query.first_name && String(req.query.first_name).trim()) {
+      conditions.push("t.first_name LIKE ?");
+      params.push(`%${String(req.query.first_name).trim()}%`);
+    }
+    if (req.query.last_name && String(req.query.last_name).trim()) {
+      conditions.push("t.last_name LIKE ?");
+      params.push(`%${String(req.query.last_name).trim()}%`);
+    }
+    if (req.query.name && String(req.query.name).trim()) {
+      conditions.push("t.name LIKE ?");
+      params.push(`%${String(req.query.name).trim()}%`);
+    }
+    if (req.query.email && String(req.query.email).trim()) {
+      conditions.push("t.email LIKE ?");
+      params.push(`%${String(req.query.email).trim()}%`);
+    }
+    if (req.query.mobile && String(req.query.mobile).trim()) {
+      conditions.push("t.mobile LIKE ?");
+      params.push(`%${String(req.query.mobile).trim()}%`);
+    }
+    if (req.query.created_at && String(req.query.created_at).trim()) {
+      conditions.push("DATE(t.created_at) = ?");
+      params.push(String(req.query.created_at).trim());
+    }
+    if (req.query.updated_at && String(req.query.updated_at).trim()) {
+      conditions.push("DATE(t.updated_at) = ?");
+      params.push(String(req.query.updated_at).trim());
+    }
+    if (req.query.status_updated_at && String(req.query.status_updated_at).trim()) {
+      conditions.push("DATE(t.status_updated_at) = ?");
+      params.push(String(req.query.status_updated_at).trim());
+    }
+    if (req.query.move_in_date && String(req.query.move_in_date).trim()) {
+      conditions.push("DATE(t.move_in_date) = ?");
+      params.push(String(req.query.move_in_date).trim());
     }
 
     const whereClause =
@@ -425,7 +472,6 @@ export const createResident = async (req, res) => {
       name,
       mobile,
       email = null,
-      profile_image = null,
       residential_address = null,
       move_in_date = null,
       notes = null,
@@ -466,22 +512,31 @@ export const createResident = async (req, res) => {
         });
       }
 
+      const firstNameVal = String(req.body.first_name || "").trim() || String(name || "").trim().split(/\s+/)[0] || "";
+      const lastNameVal = req.body.last_name !== undefined
+        ? (String(req.body.last_name || "").trim() || null)
+        : (String(name || "").trim().split(/\s+/).slice(1).join(" ") || null);
+
       const [result] = await conn.query(
-        `INSERT INTO residents (society_id, name, mobile, email, profile_image, residential_address, move_in_date, notes, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO residents (society_id, first_name, last_name, mobile, email, move_in_date, notes, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           societyId,
-          String(name).trim(),
+          firstNameVal,
+          lastNameVal,
           String(mobile).trim(),
           email ? String(email).trim() : null,
-          profile_image ? String(profile_image).trim() : null,
-          residential_address ? String(residential_address).trim() : null,
           move_in_date || null,
           notes ? String(notes).trim() : null,
           status === "inactive" ? "inactive" : "active",
         ]
       );
       residentId = result.insertId;
+      const generatedCode = `RES-${String(residentId).padStart(4, "0")}`;
+      await conn.query(
+        "UPDATE residents SET resident_code = ? WHERE id = ? AND (resident_code IS NULL OR resident_code = '')",
+        [generatedCode, residentId]
+      );
     }
 
     const propId = parsePositiveInt(property_id);
@@ -674,12 +729,6 @@ export const updateResident = async (req, res) => {
           ? String(req.body.email).trim()
           : null
         : existing.email;
-    const nextProfileImage =
-      req.body.profile_image !== undefined
-        ? req.body.profile_image
-          ? String(req.body.profile_image).trim()
-          : null
-        : existing.profile_image;
     const nextAddress =
       req.body.residential_address !== undefined
         ? req.body.residential_address
@@ -711,16 +760,28 @@ export const updateResident = async (req, res) => {
       }
     }
 
+    const nextFirstName =
+      req.body.first_name !== undefined
+        ? String(req.body.first_name || "").trim()
+        : (req.body.name !== undefined
+            ? String(req.body.name || "").trim().split(/\s+/)[0] || ""
+            : existing.first_name);
+    const nextLastName =
+      req.body.last_name !== undefined
+        ? (String(req.body.last_name || "").trim() || null)
+        : (req.body.name !== undefined
+            ? (String(req.body.name || "").trim().split(/\s+/).slice(1).join(" ") || null)
+            : existing.last_name);
+
     await pool.query(
       `UPDATE residents
-       SET name = ?, mobile = ?, email = ?, profile_image = ?, residential_address = ?, move_in_date = ?, notes = ?
+       SET first_name = ?, last_name = ?, mobile = ?, email = ?, move_in_date = ?, notes = ?
        WHERE id = ? AND society_id = ?`,
       [
-        nextName,
+        nextFirstName,
+        nextLastName,
         nextMobile,
         nextEmail,
-        nextProfileImage,
-        nextAddress,
         nextMoveIn,
         nextNotes,
         residentId,
@@ -791,7 +852,9 @@ export const updateResidentStatus = async (req, res) => {
       });
     }
 
-    await pool.query("UPDATE residents SET status = ? WHERE id = ?", [
+    await pool.query(
+      "UPDATE residents SET status = ?, status_updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      [
       status,
       residentId,
     ]);
@@ -1046,5 +1109,1332 @@ export const addPropertyFamilyMember = async (req, res) => {
       success: false,
       message: "Internal server error",
     });
+  }
+};
+
+
+export const transferPropertyOwnership = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const { societyId } = ctx;
+    const {
+      property_id,
+      new_primary_owner_id,
+      co_owners = [],
+      transfer_date,
+    } = req.body;
+
+    const propId = parsePositiveInt(property_id);
+    const primaryOwnerId = parsePositiveInt(new_primary_owner_id);
+    if (!societyId || !propId || !primaryOwnerId || !transfer_date) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "society_id, property_id, new_primary_owner_id, and transfer_date are required",
+      });
+    }
+
+    await conn.beginTransaction();
+
+    await conn.query(
+      `UPDATE property_owners
+       SET status = 'inactive', end_date = ?
+       WHERE society_id = ? AND property_id = ? AND status = 'active'`,
+      [transfer_date, societyId, propId]
+    );
+
+    const coOwnersList = Array.isArray(co_owners) ? co_owners : [];
+    const totalCoPct = coOwnersList.reduce(
+      (sum, c) => sum + Number(c?.ownership_percentage || 0),
+      0
+    );
+    const primaryPct = Math.max(0, 100 - totalCoPct);
+    if (primaryPct <= 0 || totalCoPct > 100) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Total ownership share cannot exceed 100%",
+      });
+    }
+
+    await conn.query(
+      `INSERT INTO property_owners
+       (society_id, property_id, resident_id, ownership_type, ownership_percentage, start_date, status)
+       VALUES (?, ?, ?, 'primary', ?, ?, 'active')`,
+      [societyId, propId, primaryOwnerId, primaryPct, transfer_date]
+    );
+
+    for (const co of coOwnersList) {
+      const coId = parsePositiveInt(co?.resident_id);
+      const coPct = Number(co?.ownership_percentage || 0);
+      if (coId && coPct > 0) {
+        await conn.query(
+          `INSERT INTO property_owners
+           (society_id, property_id, resident_id, ownership_type, ownership_percentage, start_date, status)
+           VALUES (?, ?, ?, 'co_owner', ?, ?, 'active')`,
+          [societyId, propId, coId, coPct, transfer_date]
+        );
+      }
+    }
+
+    await conn.commit();
+    return res.json({
+      success: true,
+      message: "Property ownership transferred successfully",
+    });
+  } catch (error) {
+    await conn.rollback();
+    console.error("Transfer property ownership error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  } finally {
+    conn.release();
+  }
+};
+
+export const renewOrTerminateTenant = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const tenantId = parsePositiveInt(req.params.id);
+    const {
+      action,
+      new_start_date = null,
+      new_end_date = null,
+      monthly_rent = null,
+      security_deposit = null,
+      agreement_file = null,
+      move_out_date = null,
+    } = req.body;
+
+    if (!tenantId || !["renew", "terminate", "complete"].includes(action)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid tenant ID and action (renew, terminate, complete) are required",
+      });
+    }
+
+    const [rows] = await conn.query(
+      "SELECT * FROM property_tenants WHERE id = ? LIMIT 1",
+      [tenantId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Tenancy record not found",
+      });
+    }
+
+    const current = rows[0];
+    await conn.beginTransaction();
+
+    await conn.query(
+      "UPDATE property_tenants SET status = 'inactive', end_date = COALESCE(?, end_date, CURDATE()) WHERE id = ?",
+      [move_out_date || new_start_date || null, tenantId]
+    );
+
+    if (action === "renew") {
+      await conn.query(
+        `INSERT INTO property_tenants
+         (society_id, property_id, resident_id, start_date, end_date, agreement_file, security_deposit, monthly_rent, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+        [
+          current.society_id,
+          current.property_id,
+          current.resident_id,
+          new_start_date || new Date().toISOString().split("T")[0],
+          new_end_date || null,
+          agreement_file || current.agreement_file,
+          security_deposit ?? current.security_deposit,
+          monthly_rent ?? current.monthly_rent,
+        ]
+      );
+    }
+
+    await conn.commit();
+    return res.json({
+      success: true,
+      message: `Tenancy ${action}d successfully`,
+    });
+  } catch (error) {
+    await conn.rollback();
+    console.error("Tenant action error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  } finally {
+    conn.release();
+  }
+};
+
+
+export const deleteResident = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const residentId = parsePositiveInt(req.params.id);
+    if (!residentId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid resident ID",
+      });
+    }
+
+    const { societyId, isSuperAdmin } = ctx;
+    const [existingRows] =
+      isSuperAdmin && !societyId
+        ? await pool.query("SELECT id FROM residents WHERE id = ? LIMIT 1", [
+            residentId,
+          ])
+        : await pool.query(
+            "SELECT id FROM residents WHERE id = ? AND society_id = ? LIMIT 1",
+            [residentId, societyId]
+          );
+
+    if (existingRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Resident not found",
+      });
+    }
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.query("DELETE FROM property_family_members WHERE resident_id = ? OR related_to_resident_id = ?", [residentId, residentId]);
+      await conn.query("DELETE FROM property_owners WHERE resident_id = ?", [residentId]);
+      await conn.query("DELETE FROM property_tenants WHERE resident_id = ?", [residentId]);
+      await conn.query("DELETE FROM residents WHERE id = ?", [residentId]);
+      await conn.commit();
+    } catch (txErr) {
+      await conn.rollback();
+      throw txErr;
+    } finally {
+      conn.release();
+    }
+
+    return res.json({
+      success: true,
+      message: "Resident deleted permanently",
+    });
+  } catch (error) {
+    console.error("Delete resident error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+
+export const searchResidents = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const { societyId } = ctx;
+    const q = String(req.query.q || "").trim();
+    const conditions = [];
+    const params = [];
+
+    if (societyId) {
+      conditions.push("society_id = ?");
+      params.push(societyId);
+    }
+    if (q) {
+      conditions.push("(name LIKE ? OR mobile LIKE ?)");
+      params.push(`%${q}%`, `%${q}%`);
+    }
+
+    if (req.query.first_name && String(req.query.first_name).trim()) {
+      conditions.push("t.first_name LIKE ?");
+      params.push(`%${String(req.query.first_name).trim()}%`);
+    }
+    if (req.query.last_name && String(req.query.last_name).trim()) {
+      conditions.push("t.last_name LIKE ?");
+      params.push(`%${String(req.query.last_name).trim()}%`);
+    }
+    if (req.query.name && String(req.query.name).trim()) {
+      conditions.push("t.name LIKE ?");
+      params.push(`%${String(req.query.name).trim()}%`);
+    }
+    if (req.query.email && String(req.query.email).trim()) {
+      conditions.push("t.email LIKE ?");
+      params.push(`%${String(req.query.email).trim()}%`);
+    }
+    if (req.query.mobile && String(req.query.mobile).trim()) {
+      conditions.push("t.mobile LIKE ?");
+      params.push(`%${String(req.query.mobile).trim()}%`);
+    }
+    if (req.query.created_at && String(req.query.created_at).trim()) {
+      conditions.push("DATE(t.created_at) = ?");
+      params.push(String(req.query.created_at).trim());
+    }
+    if (req.query.updated_at && String(req.query.updated_at).trim()) {
+      conditions.push("DATE(t.updated_at) = ?");
+      params.push(String(req.query.updated_at).trim());
+    }
+    if (req.query.status_updated_at && String(req.query.status_updated_at).trim()) {
+      conditions.push("DATE(t.status_updated_at) = ?");
+      params.push(String(req.query.status_updated_at).trim());
+    }
+    if (req.query.move_in_date && String(req.query.move_in_date).trim()) {
+      conditions.push("DATE(t.move_in_date) = ?");
+      params.push(String(req.query.move_in_date).trim());
+    }
+
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const [rows] = await pool.query(
+      `SELECT id, society_id, name, mobile, email, status
+       FROM residents
+       ${whereClause}
+       ORDER BY name ASC
+       LIMIT 50`,
+      params
+    );
+
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Search residents error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+export const getResidentRelationships = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const residentId = parsePositiveInt(req.params.id);
+    if (!residentId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid resident ID",
+      });
+    }
+
+    const [owners] = await pool.query(
+      `SELECT po.*, p.property_number, p.property_type, s.name AS society_name
+       FROM property_owners po
+       INNER JOIN properties p ON po.property_id = p.id
+       INNER JOIN societies s ON po.society_id = s.id
+       WHERE po.resident_id = ?
+       ORDER BY po.start_date DESC, po.id DESC`,
+      [residentId]
+    );
+
+    const [tenants] = await pool.query(
+      `SELECT pt.*, p.property_number, p.property_type, s.name AS society_name
+       FROM property_tenants pt
+       INNER JOIN properties p ON pt.property_id = p.id
+       INNER JOIN societies s ON pt.society_id = s.id
+       WHERE pt.resident_id = ?
+       ORDER BY pt.start_date DESC, pt.id DESC`,
+      [residentId]
+    );
+
+    const [familyMembers] = await pool.query(
+      `SELECT pfm.*, p.property_number, p.property_type, s.name AS society_name,
+              rr.name AS related_to_name, rr.mobile AS related_to_mobile
+       FROM property_family_members pfm
+       INNER JOIN properties p ON pfm.property_id = p.id
+       INNER JOIN societies s ON pfm.society_id = s.id
+       LEFT JOIN residents rr ON pfm.related_to_resident_id = rr.id
+       WHERE pfm.resident_id = ? OR pfm.related_to_resident_id = ?
+       ORDER BY pfm.id DESC`,
+      [residentId, residentId]
+    );
+
+    return res.json({
+      success: true,
+      data: { owners, tenants, familyMembers },
+    });
+  } catch (error) {
+    console.error("Get resident relationships error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+export const getResidentActivity = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const residentId = parsePositiveInt(req.params.id);
+    if (!residentId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid resident ID",
+      });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT ral.*, u.name AS performed_by_name
+       FROM resident_activity_logs ral
+       LEFT JOIN users u ON ral.performed_by = u.id
+       WHERE ral.resident_id = ?
+       ORDER BY ral.created_at DESC, ral.id DESC
+       LIMIT 100`,
+      [residentId]
+    );
+
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Get resident activity error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
+const logResidentActivity = async ({
+  societyId,
+  residentId,
+  action,
+  entityType,
+  entityId,
+  description = null,
+  oldValues = null,
+  newValues = null,
+  performedBy = null,
+}) => {
+  try {
+    await pool.query(
+      `INSERT INTO resident_activity_logs
+        (society_id, resident_id, action, entity_type, entity_id, description, old_values, new_values, performed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        societyId,
+        residentId,
+        action,
+        entityType,
+        entityId,
+        description,
+        oldValues ? JSON.stringify(oldValues) : null,
+        newValues ? JSON.stringify(newValues) : null,
+        performedBy,
+      ]
+    );
+  } catch (err) {
+    console.error("Failed to log resident activity:", err.message);
+  }
+};
+
+export const getResidentProperties = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const residentId = parsePositiveInt(req.params.id);
+    if (!residentId) return res.status(400).json({ success: false, message: "Invalid resident ID" });
+
+    const [rows] = await pool.query(
+      `SELECT 'owner' AS role_category, po.id AS relationship_id, po.society_id, s.name AS society_name,
+              p.id AS property_id, p.property_number, p.property_type,
+              CASE WHEN po.ownership_type = 'primary' THEN 'Primary Owner' ELSE 'Co-owner' END AS relationship,
+              po.status AS relationship_status, po.start_date, po.end_date
+       FROM property_owners po
+       JOIN properties p ON po.property_id = p.id
+       JOIN societies s ON po.society_id = s.id
+       WHERE po.resident_id = ?
+       UNION ALL
+       SELECT 'tenant' AS role_category, pt.id AS relationship_id, pt.society_id, s.name AS society_name,
+              p.id AS property_id, p.property_number, p.property_type,
+              'Tenant' AS relationship, pt.status AS relationship_status, pt.start_date, pt.end_date
+       FROM property_tenants pt
+       JOIN properties p ON pt.property_id = p.id
+       JOIN societies s ON pt.society_id = s.id
+       WHERE pt.resident_id = ?
+       UNION ALL
+       SELECT 'family_member' AS role_category, pfm.id AS relationship_id, pfm.society_id, s.name AS society_name,
+              p.id AS property_id, p.property_number, p.property_type,
+              CONCAT('Family Member (', pfm.relationship, ')') AS relationship,
+              pfm.status AS relationship_status, pfm.start_date, pfm.end_date
+       FROM property_family_members pfm
+       JOIN properties p ON pfm.property_id = p.id
+       JOIN societies s ON pfm.society_id = s.id
+       WHERE pfm.resident_id = ?
+       ORDER BY start_date DESC`,
+      [residentId, residentId, residentId]
+    );
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Get resident properties error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const getResidentOwnerships = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const residentId = parsePositiveInt(req.params.id);
+    if (!residentId) return res.status(400).json({ success: false, message: "Invalid resident ID" });
+
+    const [rows] = await pool.query(
+      `SELECT po.*, s.name AS society_name, p.property_number, p.property_type
+       FROM property_owners po
+       JOIN properties p ON po.property_id = p.id
+       JOIN societies s ON po.society_id = s.id
+       WHERE po.resident_id = ?
+       ORDER BY po.status = 'active' DESC, po.start_date DESC`,
+      [residentId]
+    );
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Get resident ownerships error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const updatePropertyOwnership = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const id = parsePositiveInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: "Invalid ownership ID" });
+
+    const { ownership_type, ownership_percentage, start_date, notes } = req.body;
+    const [existing] = await pool.query("SELECT * FROM property_owners WHERE id = ? LIMIT 1", [id]);
+    if (existing.length === 0) return res.status(404).json({ success: false, message: "Ownership record not found" });
+    if (ctx.societyId && existing[0].society_id !== ctx.societyId) {
+      return res.status(403).json({ success: false, message: "Forbidden: cross-society access denied" });
+    }
+
+    await pool.query(
+      `UPDATE property_owners SET
+        ownership_type = COALESCE(?, ownership_type),
+        ownership_percentage = ?,
+        start_date = COALESCE(?, start_date),
+        notes = COALESCE(?, notes)
+       WHERE id = ?`,
+      [ownership_type || null, ownership_percentage ?? existing[0].ownership_percentage, start_date || null, notes ?? null, id]
+    );
+
+    return res.json({ success: true, message: "Ownership updated successfully" });
+  } catch (error) {
+    console.error("Update property ownership error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const endPropertyOwnership = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const id = parsePositiveInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: "Invalid ownership ID" });
+
+    const { end_date, notes } = req.body;
+    const [existing] = await pool.query("SELECT * FROM property_owners WHERE id = ? LIMIT 1", [id]);
+    if (existing.length === 0) return res.status(404).json({ success: false, message: "Ownership record not found" });
+    if (ctx.societyId && existing[0].society_id !== ctx.societyId) {
+      return res.status(403).json({ success: false, message: "Forbidden: cross-society access denied" });
+    }
+
+    await pool.query(
+      `UPDATE property_owners SET status = 'ended', end_date = COALESCE(?, CURDATE()), notes = COALESCE(?, notes) WHERE id = ?`,
+      [end_date || null, notes ?? null, id]
+    );
+    await logResidentActivity({
+      societyId: existing[0].society_id,
+      residentId: existing[0].resident_id,
+      action: "ownership_ended",
+      entityType: "property_owner",
+      entityId: id,
+      description: `Ownership ended for property #${existing[0].property_id}`,
+      oldValues: { status: existing[0].status },
+      newValues: { status: "ended", end_date: end_date || null },
+      performedBy: req.user?.userId ?? req.user?.id ?? null,
+    });
+    return res.json({ success: true, message: "Ownership ended successfully" });
+  } catch (error) {
+    console.error("End property ownership error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const getResidentTenancies = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const residentId = parsePositiveInt(req.params.id);
+    if (!residentId) return res.status(400).json({ success: false, message: "Invalid resident ID" });
+
+    const [rows] = await pool.query(
+      `SELECT pt.*, s.name AS society_name, p.property_number, p.property_type
+       FROM property_tenants pt
+       JOIN properties p ON pt.property_id = p.id
+       JOIN societies s ON pt.society_id = s.id
+       WHERE pt.resident_id = ?
+       ORDER BY pt.status = 'active' DESC, pt.start_date DESC`,
+      [residentId]
+    );
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Get resident tenancies error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const updatePropertyTenant = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const id = parsePositiveInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: "Invalid tenancy ID" });
+
+    const { tenant_type, start_date, end_date, monthly_rent, security_deposit, agreement_file, notes } = req.body;
+    const [existing] = await pool.query("SELECT * FROM property_tenants WHERE id = ? LIMIT 1", [id]);
+    if (existing.length === 0) return res.status(404).json({ success: false, message: "Tenancy record not found" });
+    if (ctx.societyId && existing[0].society_id !== ctx.societyId) {
+      return res.status(403).json({ success: false, message: "Forbidden: cross-society access denied" });
+    }
+
+    await pool.query(
+      `UPDATE property_tenants SET
+        tenant_type = COALESCE(?, tenant_type),
+        start_date = COALESCE(?, start_date),
+        end_date = ?,
+        monthly_rent = ?,
+        security_deposit = ?,
+        agreement_file = COALESCE(?, agreement_file),
+        notes = COALESCE(?, notes)
+       WHERE id = ?`,
+      [
+        tenant_type || null,
+        start_date || null,
+        end_date ?? existing[0].end_date,
+        monthly_rent ?? existing[0].monthly_rent,
+        security_deposit ?? existing[0].security_deposit,
+        agreement_file || null,
+        notes ?? null,
+        id,
+      ]
+    );
+    return res.json({ success: true, message: "Tenancy updated successfully" });
+  } catch (error) {
+    console.error("Update property tenant error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const changeTenancyStatus = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const id = parsePositiveInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: "Invalid tenancy ID" });
+
+    const { status, end_date, notes } = req.body;
+    if (!["active", "completed", "terminated", "inactive"].includes(status)) {
+      return res.status(400).json({ success: false, message: "Invalid tenancy status" });
+    }
+    const [existing] = await pool.query("SELECT * FROM property_tenants WHERE id = ? LIMIT 1", [id]);
+    if (existing.length === 0) return res.status(404).json({ success: false, message: "Tenancy record not found" });
+    if (ctx.societyId && existing[0].society_id !== ctx.societyId) {
+      return res.status(403).json({ success: false, message: "Forbidden: cross-society access denied" });
+    }
+
+    await pool.query(
+      `UPDATE property_tenants SET status = ?, end_date = COALESCE(?, end_date), notes = COALESCE(?, notes) WHERE id = ?`,
+      [status, end_date || null, notes ?? null, id]
+    );
+    await logResidentActivity({
+      societyId: existing[0].society_id,
+      residentId: existing[0].resident_id,
+      action: `tenancy_${status}`,
+      entityType: "property_tenant",
+      entityId: id,
+      description: `Tenancy status changed to ${status} for property #${existing[0].property_id}`,
+      oldValues: { status: existing[0].status },
+      newValues: { status, end_date: end_date || null },
+      performedBy: req.user?.userId ?? req.user?.id ?? null,
+    });
+    return res.json({ success: true, message: "Tenancy status updated successfully" });
+  } catch (error) {
+    console.error("Change tenancy status error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const getResidentFamilyMembers = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const residentId = parsePositiveInt(req.params.id);
+    if (!residentId) return res.status(400).json({ success: false, message: "Invalid resident ID" });
+
+    const [rows] = await pool.query(
+      `SELECT pfm.*, s.name AS society_name, p.property_number,
+              r.name AS family_member_name, r.mobile AS family_member_mobile,
+              rel.name AS related_to_name
+       FROM property_family_members pfm
+       JOIN properties p ON pfm.property_id = p.id
+       JOIN societies s ON pfm.society_id = s.id
+       JOIN residents r ON pfm.resident_id = r.id
+       LEFT JOIN residents rel ON pfm.related_to_resident_id = rel.id
+       WHERE pfm.resident_id = ? OR pfm.related_to_resident_id = ?
+       ORDER BY pfm.status = 'active' DESC, pfm.created_at DESC`,
+      [residentId, residentId]
+    );
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Get resident family members error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const updatePropertyFamilyMember = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const id = parsePositiveInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: "Invalid family member ID" });
+
+    const { relationship, custom_relationship, related_to_resident_id, start_date, end_date, notes } = req.body;
+    const [existing] = await pool.query("SELECT * FROM property_family_members WHERE id = ? LIMIT 1", [id]);
+    if (existing.length === 0) return res.status(404).json({ success: false, message: "Family member record not found" });
+    if (ctx.societyId && existing[0].society_id !== ctx.societyId) {
+      return res.status(403).json({ success: false, message: "Forbidden: cross-society access denied" });
+    }
+
+    await pool.query(
+      `UPDATE property_family_members SET
+        relationship = COALESCE(?, relationship),
+        custom_relationship = ?,
+        related_to_resident_id = COALESCE(?, related_to_resident_id),
+        start_date = ?,
+        end_date = ?,
+        notes = COALESCE(?, notes)
+       WHERE id = ?`,
+      [
+        relationship || null,
+        custom_relationship ?? existing[0].custom_relationship,
+        related_to_resident_id || null,
+        start_date ?? existing[0].start_date,
+        end_date ?? existing[0].end_date,
+        notes ?? null,
+        id,
+      ]
+    );
+    return res.json({ success: true, message: "Family member updated successfully" });
+  } catch (error) {
+    console.error("Update property family member error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const changeFamilyMemberStatus = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+    const id = parsePositiveInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: "Invalid family member ID" });
+
+    const { status, end_date, notes } = req.body;
+    if (!["active", "inactive"].includes(status)) {
+      return res.status(400).json({ success: false, message: "Invalid status" });
+    }
+    const [existing] = await pool.query("SELECT * FROM property_family_members WHERE id = ? LIMIT 1", [id]);
+    if (existing.length === 0) return res.status(404).json({ success: false, message: "Family member record not found" });
+    if (ctx.societyId && existing[0].society_id !== ctx.societyId) {
+      return res.status(403).json({ success: false, message: "Forbidden: cross-society access denied" });
+    }
+
+    await pool.query(
+      `UPDATE property_family_members SET status = ?, end_date = COALESCE(?, end_date), notes = COALESCE(?, notes) WHERE id = ?`,
+      [status, end_date || null, notes ?? null, id]
+    );
+    await logResidentActivity({
+      societyId: existing[0].society_id,
+      residentId: existing[0].resident_id,
+      action: `family_member_${status}`,
+      entityType: "property_family_member",
+      entityId: id,
+      description: `Family relationship status changed to ${status}`,
+      oldValues: { status: existing[0].status },
+      newValues: { status, end_date: end_date || null },
+      performedBy: req.user?.userId ?? req.user?.id ?? null,
+    });
+    return res.json({ success: true, message: "Family member status updated successfully" });
+  } catch (error) {
+    console.error("Change family member status error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+
+const formatDateDDMMYYYY = (val) => {
+  if (!val) return "";
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return "";
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  return `${dd}-${mm}-${yyyy}`;
+};
+
+const formatReadableLabel = (val) => {
+  if (!val) return "";
+  return String(val)
+    .split("_")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
+};
+
+const RESIDENT_TYPE_LABELS = {
+  primary_owner: "Primary Owner",
+  co_owner: "Co-owner",
+  tenant: "Tenant",
+  family_member: "Family Member",
+};
+
+export const exportResidents = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const { societyId } = ctx;
+    const deletedCondition = "r.deleted_at IS NULL";
+
+    const baseUnion = `
+      SELECT
+        r.id,
+        r.society_id,
+        s.name AS society_name,
+        r.first_name,
+        r.last_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
+        r.mobile,
+        r.email,
+        r.move_in_date,
+        r.notes,
+        r.status,
+        r.status_updated_at,
+        r.created_at,
+        r.updated_at,
+        p.id AS property_id,
+        p.property_number,
+        p.property_type,
+        p.structure_id,
+        ss.name AS structure_name,
+        p.occupancy_status,
+        p.property_status,
+        IF(po.ownership_type = 'primary', 'primary_owner', 'co_owner') AS resident_type,
+        po.ownership_type,
+        po.ownership_percentage,
+        NULL AS relationship,
+        NULL AS related_to_name,
+        po.start_date AS rel_start_date,
+        po.end_date AS rel_end_date,
+        NULL AS tenancy_status,
+        po.status AS relation_status
+      FROM property_owners po
+      INNER JOIN residents r ON po.resident_id = r.id AND ${deletedCondition}
+      INNER JOIN societies s ON r.society_id = s.id
+      INNER JOIN properties p ON po.property_id = p.id
+      LEFT JOIN society_structures ss ON p.structure_id = ss.id
+
+      UNION ALL
+
+      SELECT
+        r.id,
+        r.society_id,
+        s.name AS society_name,
+        r.first_name,
+        r.last_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
+        r.mobile,
+        r.email,
+        r.move_in_date,
+        r.notes,
+        r.status,
+        r.status_updated_at,
+        r.created_at,
+        r.updated_at,
+        p.id AS property_id,
+        p.property_number,
+        p.property_type,
+        p.structure_id,
+        ss.name AS structure_name,
+        p.occupancy_status,
+        p.property_status,
+        'tenant' AS resident_type,
+        NULL AS ownership_type,
+        NULL AS ownership_percentage,
+        NULL AS relationship,
+        NULL AS related_to_name,
+        pt.start_date AS rel_start_date,
+        pt.end_date AS rel_end_date,
+        pt.status AS tenancy_status,
+        pt.status AS relation_status
+      FROM property_tenants pt
+      INNER JOIN residents r ON pt.resident_id = r.id AND ${deletedCondition}
+      INNER JOIN societies s ON r.society_id = s.id
+      INNER JOIN properties p ON pt.property_id = p.id
+      LEFT JOIN society_structures ss ON p.structure_id = ss.id
+
+      UNION ALL
+
+      SELECT
+        r.id,
+        r.society_id,
+        s.name AS society_name,
+        r.first_name,
+        r.last_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
+        r.mobile,
+        r.email,
+        r.move_in_date,
+        r.notes,
+        r.status,
+        r.status_updated_at,
+        r.created_at,
+        r.updated_at,
+        p.id AS property_id,
+        p.property_number,
+        p.property_type,
+        p.structure_id,
+        ss.name AS structure_name,
+        p.occupancy_status,
+        p.property_status,
+        'family_member' AS resident_type,
+        NULL AS ownership_type,
+        NULL AS ownership_percentage,
+        pfm.relationship,
+        rel_r.name AS related_to_name,
+        NULL AS rel_start_date,
+        NULL AS rel_end_date,
+        NULL AS tenancy_status,
+        'active' AS relation_status
+      FROM property_family_members pfm
+      INNER JOIN residents r ON pfm.resident_id = r.id AND ${deletedCondition}
+      INNER JOIN societies s ON r.society_id = s.id
+      INNER JOIN properties p ON pfm.property_id = p.id
+      LEFT JOIN society_structures ss ON p.structure_id = ss.id
+      LEFT JOIN residents rel_r ON pfm.related_to_resident_id = rel_r.id
+
+      UNION ALL
+
+      SELECT
+        r.id,
+        r.society_id,
+        s.name AS society_name,
+        r.first_name,
+        r.last_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
+        r.mobile,
+        r.email,
+        r.move_in_date,
+        r.notes,
+        r.status,
+        r.status_updated_at,
+        r.created_at,
+        r.updated_at,
+        NULL AS property_id,
+        NULL AS property_number,
+        NULL AS property_type,
+        NULL AS structure_id,
+        NULL AS structure_name,
+        NULL AS occupancy_status,
+        NULL AS property_status,
+        NULL AS resident_type,
+        NULL AS ownership_type,
+        NULL AS ownership_percentage,
+        NULL AS relationship,
+        NULL AS related_to_name,
+        NULL AS rel_start_date,
+        NULL AS rel_end_date,
+        NULL AS tenancy_status,
+        NULL AS relation_status
+      FROM residents r
+      INNER JOIN societies s ON r.society_id = s.id
+      WHERE ${deletedCondition}
+        AND NOT EXISTS (SELECT 1 FROM property_owners po WHERE po.resident_id = r.id)
+        AND NOT EXISTS (SELECT 1 FROM property_tenants pt WHERE pt.resident_id = r.id)
+        AND NOT EXISTS (SELECT 1 FROM property_family_members pfm WHERE pfm.resident_id = r.id)
+    `;
+
+    const conditions = [];
+    const params = [];
+
+    if (societyId) {
+      conditions.push("t.society_id = ?");
+      params.push(societyId);
+    }
+
+    if (req.query.resident_type && String(req.query.resident_type).trim()) {
+      conditions.push("t.resident_type = ?");
+      params.push(String(req.query.resident_type).trim());
+    }
+
+    if (req.query.property_type && String(req.query.property_type).trim()) {
+      conditions.push("t.property_type = ?");
+      params.push(String(req.query.property_type).trim());
+    }
+
+    if (req.query.property_number && String(req.query.property_number).trim()) {
+      conditions.push("t.property_number LIKE ?");
+      params.push(`%${String(req.query.property_number).trim()}%`);
+    }
+
+    if (req.query.structure_id && parsePositiveInt(req.query.structure_id)) {
+      conditions.push("t.structure_id = ?");
+      params.push(parsePositiveInt(req.query.structure_id));
+    }
+
+    if (req.query.status && String(req.query.status).trim()) {
+      conditions.push("t.status = ?");
+      params.push(String(req.query.status).trim());
+    }
+
+    if (req.query.occupancy_status && String(req.query.occupancy_status).trim()) {
+      conditions.push("t.occupancy_status = ?");
+      params.push(String(req.query.occupancy_status).trim());
+    }
+
+    if (req.query.ownership_type && String(req.query.ownership_type).trim()) {
+      conditions.push("t.ownership_type = ?");
+      params.push(String(req.query.ownership_type).trim());
+    }
+
+    if (req.query.tenancy_status && String(req.query.tenancy_status).trim()) {
+      conditions.push("t.tenancy_status = ?");
+      params.push(String(req.query.tenancy_status).trim());
+    }
+
+    if (req.query.search && String(req.query.search).trim()) {
+      const q = `%${String(req.query.search).trim()}%`;
+      conditions.push(
+        "(t.name LIKE ? OR t.mobile LIKE ? OR t.email LIKE ? OR t.property_number LIKE ?)"
+      );
+      params.push(q, q, q, q);
+    }
+
+    if (req.query.first_name && String(req.query.first_name).trim()) {
+      conditions.push("t.first_name LIKE ?");
+      params.push(`%${String(req.query.first_name).trim()}%`);
+    }
+    if (req.query.last_name && String(req.query.last_name).trim()) {
+      conditions.push("t.last_name LIKE ?");
+      params.push(`%${String(req.query.last_name).trim()}%`);
+    }
+    if (req.query.name && String(req.query.name).trim()) {
+      conditions.push("t.name LIKE ?");
+      params.push(`%${String(req.query.name).trim()}%`);
+    }
+    if (req.query.email && String(req.query.email).trim()) {
+      conditions.push("t.email LIKE ?");
+      params.push(`%${String(req.query.email).trim()}%`);
+    }
+    if (req.query.mobile && String(req.query.mobile).trim()) {
+      conditions.push("t.mobile LIKE ?");
+      params.push(`%${String(req.query.mobile).trim()}%`);
+    }
+    if (req.query.created_at && String(req.query.created_at).trim()) {
+      conditions.push("DATE(t.created_at) = ?");
+      params.push(String(req.query.created_at).trim());
+    }
+    if (req.query.updated_at && String(req.query.updated_at).trim()) {
+      conditions.push("DATE(t.updated_at) = ?");
+      params.push(String(req.query.updated_at).trim());
+    }
+    if (req.query.status_updated_at && String(req.query.status_updated_at).trim()) {
+      conditions.push("DATE(t.status_updated_at) = ?");
+      params.push(String(req.query.status_updated_at).trim());
+    }
+    if (req.query.move_in_date && String(req.query.move_in_date).trim()) {
+      conditions.push("DATE(t.move_in_date) = ?");
+      params.push(String(req.query.move_in_date).trim());
+    }
+
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const [rows] = await pool.query(
+      `SELECT * FROM (${baseUnion}) AS t
+       ${whereClause}
+       ORDER BY t.id DESC`,
+      params
+    );
+
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet("Residents", {
+      views: [{ state: "frozen", ySplit: 1 }],
+    });
+
+    worksheet.columns = [
+      { header: "Sr. No.", key: "sr_no", width: 8 },
+      { header: "Resident Code", key: "resident_code", width: 15 },
+      { header: "Resident Name", key: "resident_name", width: 22 },
+      { header: "Mobile Number", key: "mobile", width: 16 },
+      { header: "Email Address", key: "email", width: 26 },
+      { header: "Residential Address", key: "residential_address", width: 30 },
+      { header: "Resident Status", key: "resident_status", width: 15 },
+      { header: "Society Name", key: "society_name", width: 24 },
+      { header: "Property Number", key: "property_number", width: 16 },
+      { header: "Property Type", key: "property_type", width: 15 },
+      { header: "Structure Name", key: "structure_name", width: 18 },
+      { header: "Occupancy Status", key: "occupancy_status", width: 16 },
+      { header: "Property Status", key: "property_status", width: 15 },
+      { header: "Resident Type", key: "resident_type", width: 16 },
+      { header: "Ownership Percentage", key: "ownership_percentage", width: 20 },
+      { header: "Relationship", key: "relationship", width: 15 },
+      { header: "Related To (Resident Name)", key: "related_to_name", width: 24 },
+      { header: "Relationship Start Date", key: "rel_start_date", width: 20 },
+      { header: "Relationship End Date", key: "rel_end_date", width: 20 },
+      { header: "Relationship Status", key: "relation_status", width: 18 },
+      { header: "Move-in Date", key: "move_in_date", width: 15 },
+      { header: "Notes", key: "notes", width: 30 },
+      { header: "Created Date", key: "created_date", width: 15 },
+      { header: "Last Updated Date", key: "updated_date", width: 18 },
+    ];
+
+    const headerRow = worksheet.getRow(1);
+    headerRow.font = { bold: true };
+    worksheet.autoFilter = {
+      from: "A1",
+      to: "X1",
+    };
+
+    rows.forEach((r, idx) => {
+      const ownershipPct =
+        r.ownership_percentage !== null && r.ownership_percentage !== undefined
+          ? `${Number(r.ownership_percentage)}%`
+          : "";
+
+      const row = worksheet.addRow({
+        sr_no: idx + 1,
+        resident_code: `RES-${r.id}`,
+        resident_name: r.name || "",
+        mobile: r.mobile ? String(r.mobile) : "",
+        email: r.email || "",
+        resident_status: formatReadableLabel(r.status),
+        society_name: r.society_name || "",
+        property_number: r.property_number || "",
+        property_type: formatReadableLabel(r.property_type),
+        structure_name: r.structure_name || "",
+        occupancy_status: formatReadableLabel(r.occupancy_status),
+        property_status: formatReadableLabel(r.property_status),
+        resident_type: RESIDENT_TYPE_LABELS[r.resident_type] || "",
+        ownership_percentage: ownershipPct,
+        relationship: formatReadableLabel(r.relationship),
+        related_to_name: r.related_to_name || "",
+        rel_start_date: formatDateDDMMYYYY(r.rel_start_date),
+        rel_end_date: formatDateDDMMYYYY(r.rel_end_date),
+        relation_status: formatReadableLabel(r.relation_status),
+        move_in_date: formatDateDDMMYYYY(r.move_in_date),
+        notes: r.notes || "",
+        created_date: formatDateDDMMYYYY(r.created_at),
+        updated_date: formatDateDDMMYYYY(r.updated_at),
+      });
+
+      const mobileCell = row.getCell("mobile");
+      mobileCell.numFmt = "@";
+    });
+
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = `Society360_Residents_${today}.xlsx`;
+
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${filename}"`
+    );
+
+    await workbook.xlsx.write(res);
+    return res.end();
+  } catch (error) {
+    console.error("Export residents error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const importResidents = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) return res.status(ctx.error.status).json({ success: false, message: ctx.error.message });
+
+    const defaultSocietyId = ctx.societyId || parsePositiveInt(req.body?.society_id);
+
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    if (rows.length === 0) {
+      return res.status(400).json({ success: false, message: "No rows provided for import" });
+    }
+
+    await conn.beginTransaction();
+    let importedCount = 0;
+    const errors = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      let societyId = defaultSocietyId || parsePositiveInt(row.society_id);
+      if (!societyId && row.society) {
+        const [socRows] = await conn.query(
+          "SELECT id FROM societies WHERE name = ? AND deleted_at IS NULL LIMIT 1",
+          [String(row.society).trim()]
+        );
+        if (socRows.length > 0) societyId = socRows[0].id;
+      }
+      if (!societyId) {
+        errors.push({ row: i + 1, message: "Society ID or valid Society name is required" });
+        continue;
+      }
+      const name = String(row.name || "").trim();
+      const mobile = String(row.mobile || "").trim();
+      const email = row.email ? String(row.email).trim() : null;
+      const address = row.residential_address || row.address ? String(row.residential_address || row.address).trim() : null;
+      const status = row.status === "inactive" ? "inactive" : "active";
+
+      if (!name || !mobile) {
+        errors.push({ row: i + 1, message: "Name and mobile are required" });
+        continue;
+      }
+
+      const [dup] = await conn.query(
+        "SELECT id FROM residents WHERE society_id = ? AND mobile = ? AND deleted_at IS NULL LIMIT 1",
+        [societyId, mobile]
+      );
+      if (dup.length > 0) {
+        errors.push({ row: i + 1, message: `Duplicate mobile ${mobile} in society` });
+        continue;
+      }
+
+      const [result] = await conn.query(
+        `INSERT INTO residents (society_id, name, mobile, email, residential_address, status)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [societyId, name, mobile, email, address, status]
+      );
+      importedCount++;
+
+      await conn.query(
+        `INSERT INTO resident_activity_logs (society_id, resident_id, action, entity_type, entity_id, description, new_values, performed_by)
+         VALUES (?, ?, 'resident_imported', 'resident', ?, 'Resident imported via bulk import', ?, ?)`,
+        [societyId, result.insertId, result.insertId, JSON.stringify({ name, mobile, status }), req.user?.userId ?? req.user?.id ?? null]
+      );
+    }
+
+    await conn.commit();
+    return res.json({
+      success: true,
+      message: `Imported ${importedCount} resident(s)${errors.length ? ` with ${errors.length} skipped` : ""}`,
+      data: { importedCount, errors },
+    });
+  } catch (error) {
+    await conn.rollback();
+    console.error("Import residents error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  } finally {
+    conn.release();
+  }
+};
+
+export const checkDuplicateResident = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const { societyId } = ctx;
+    const mobile = req.query.mobile ? String(req.query.mobile).trim() : "";
+    const email = req.query.email ? String(req.query.email).trim() : "";
+    const excludeId = parsePositiveInt(req.query.exclude_id);
+
+    if (!mobile && !email) {
+      return res.json({ success: true, data: [] });
+    }
+
+    const conditions = ["deleted_at IS NULL"];
+    const params = [];
+
+    if (societyId) {
+      conditions.push("society_id = ?");
+      params.push(societyId);
+    }
+    if (excludeId) {
+      conditions.push("id != ?");
+      params.push(excludeId);
+    }
+
+    const matchConds = [];
+    if (mobile) {
+      matchConds.push("mobile = ?");
+      params.push(mobile);
+    }
+    if (email) {
+      matchConds.push("email = ?");
+      params.push(email);
+    }
+    conditions.push(`(${matchConds.join(" OR ")})`);
+
+    const [rows] = await pool.query(
+      `SELECT id, resident_code, name, mobile, email, status FROM residents WHERE ${conditions.join(" AND ")} LIMIT 5`,
+      params
+    );
+
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Check duplicate resident error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };

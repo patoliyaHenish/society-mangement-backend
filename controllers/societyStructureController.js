@@ -57,15 +57,6 @@ const resolveActiveSocietyContext = async (req) => {
     return { error: { status: 404, message: "Society not found" } };
   }
 
-  if (societyRows[0].status !== "active") {
-    return {
-      error: {
-        status: 403,
-        message: "Forbidden: society is not active",
-      },
-    };
-  }
-
   return {
     societyId: societyRows[0].id,
     isSuperAdmin: user.roleName === "super_admin",
@@ -200,6 +191,10 @@ export const getStructureOptions = async (req, res) => {
       params.push(String(req.query.status).trim());
     }
 
+    if (req.query.status_updated_at && String(req.query.status_updated_at).trim()) {
+      conditions.push("DATE(s.status_updated_at) = ?");
+      params.push(String(req.query.status_updated_at).trim());
+    }
     const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
 
     const [rows] = await pool.query(
@@ -345,6 +340,10 @@ export const getSocietyStructures = async (req, res) => {
       params.push(String(req.query.updated_at).trim());
     }
 
+    if (req.query.status_updated_at && String(req.query.status_updated_at).trim()) {
+      conditions.push("DATE(s.status_updated_at) = ?");
+      params.push(String(req.query.status_updated_at).trim());
+    }
     const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
 
     const [countRows] = await pool.query(
@@ -358,7 +357,7 @@ export const getSocietyStructures = async (req, res) => {
 
     if (isFlat) {
       const [rows] = await pool.query(
-        `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.created_at, s.updated_at
+        `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.created_at, s.updated_at
          FROM society_structures s
          LEFT JOIN societies soc ON s.society_id = soc.id
          LEFT JOIN society_structures p ON s.parent_id = p.id
@@ -381,7 +380,7 @@ export const getSocietyStructures = async (req, res) => {
     }
 
     const [rows] = await pool.query(
-      `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.created_at, s.updated_at
+      `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.created_at, s.updated_at
        FROM society_structures s
        LEFT JOIN societies soc ON s.society_id = soc.id
        LEFT JOIN society_structures p ON s.parent_id = p.id
@@ -428,7 +427,7 @@ export const getSocietyStructureById = async (req, res) => {
     }
 
     const [rows] = await pool.query(
-      `SELECT s.id, s.society_id, soc.name AS society_name, s.parent_id, s.name, s.structure_type, s.display_order, s.status, s.created_at, s.updated_at
+      `SELECT s.id, s.society_id, soc.name AS society_name, s.parent_id, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.created_at, s.updated_at
        FROM society_structures s
        LEFT JOIN societies soc ON s.society_id = soc.id
        WHERE s.id = ? AND s.society_id = ?
@@ -721,7 +720,7 @@ export const updateSocietyStructure = async (req, res) => {
 
       await connection.query(
         `UPDATE society_structures
-         SET society_id = ?, name = ?, structure_type = ?, parent_id = ?, display_order = ?, status = ?
+         SET society_id = ?, name = ?, structure_type = ?, parent_id = ?, display_order = ?, status = ?, status_updated_at = ${nextStatus !== existing.status ? "CURRENT_TIMESTAMP" : "status_updated_at"}
          WHERE id = ?`,
         [
           effectiveSocietyId,
@@ -821,7 +820,7 @@ export const updateSocietyStructureStatus = async (req, res) => {
     }
 
     await pool.query(
-      "UPDATE society_structures SET status = ? WHERE id = ? AND society_id = ?",
+      "UPDATE society_structures SET status = ?, status_updated_at = CURRENT_TIMESTAMP WHERE id = ? AND society_id = ?",
       [status, structureId, societyId]
     );
 

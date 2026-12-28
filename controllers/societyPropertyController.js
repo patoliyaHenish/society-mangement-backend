@@ -209,17 +209,15 @@ export const getSocietyProperties = async (req, res) => {
       if (bhkVal.toLowerCase() === "none") {
         conditions.push("p.bhk_type IS NULL");
       } else {
-        conditions.push("p.bhk_type = ?");
+        conditions.push("LOWER(TRIM(p.bhk_type)) = LOWER(?)");
         params.push(bhkVal);
       }
     }
 
     if (req.query.area !== undefined && String(req.query.area).trim() !== "") {
-      const areaVal = Number(req.query.area);
-      if (Number.isFinite(areaVal) && areaVal > 0) {
-        conditions.push("p.area = ?");
-        params.push(areaVal);
-      }
+      const areaStr = String(req.query.area).trim();
+      conditions.push("CAST(p.area AS CHAR) LIKE ?");
+      params.push(`%${areaStr}%`);
     }
 
     if (req.query.area_unit && String(req.query.area_unit).trim()) {
@@ -261,6 +259,14 @@ export const getSocietyProperties = async (req, res) => {
       conditions.push("DATE(p.updated_at) = ?");
       params.push(String(req.query.updated_at).trim());
     }
+    if (req.query.status_updated_at && String(req.query.status_updated_at).trim()) {
+      conditions.push("DATE(p.status_updated_at) = ?");
+      params.push(String(req.query.status_updated_at).trim());
+    }
+    if (req.query.occupancy_updated_at && String(req.query.occupancy_updated_at).trim()) {
+      conditions.push("DATE(p.occupancy_updated_at) = ?");
+      params.push(String(req.query.occupancy_updated_at).trim());
+    }
 
     const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
 
@@ -290,11 +296,11 @@ export const getSocietyProperties = async (req, res) => {
     const total = countRows[0]?.total || 0;
 
     const [rows] = await pool.query(
-      `SELECT p.id, p.society_id, soc.name AS society_name, soc.society_code,
+      `SELECT p.id, p.society_id, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
               p.structure_id, st.name AS structure_name, st.structure_type,
               p.property_number, p.property_type, p.bhk_type, p.area, p.area_unit,
               p.occupancy_status, p.property_status, p.hold_reason, p.hold_at,
-              p.notes, p.created_at, p.updated_at
+              p.notes, p.status_updated_at, p.occupancy_updated_at, p.created_at, p.updated_at
        FROM properties p
        LEFT JOIN societies soc ON p.society_id = soc.id
        LEFT JOIN society_structures st ON p.structure_id = st.id
@@ -368,7 +374,7 @@ export const getSocietyPropertyById = async (req, res) => {
     const [rows] =
       isSuperAdmin && !societyId
         ? await pool.query(
-            `SELECT p.*, soc.name AS society_name, soc.society_code,
+            `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
                     st.name AS structure_name, st.structure_type
              FROM properties p
              LEFT JOIN societies soc ON p.society_id = soc.id
@@ -378,7 +384,7 @@ export const getSocietyPropertyById = async (req, res) => {
             [propertyId]
           )
         : await pool.query(
-            `SELECT p.*, soc.name AS society_name, soc.society_code,
+            `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
                     st.name AS structure_name, st.structure_type
              FROM properties p
              LEFT JOIN societies soc ON p.society_id = soc.id
@@ -534,7 +540,7 @@ export const createSocietyProperty = async (req, res) => {
     }
 
     const [createdRows] = await pool.query(
-      `SELECT p.*, soc.name AS society_name, soc.society_code,
+      `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
               st.name AS structure_name, st.structure_type
        FROM properties p
        LEFT JOIN societies soc ON p.society_id = soc.id
@@ -751,7 +757,7 @@ export const updateSocietyProperty = async (req, res) => {
     }
 
     const [updatedRows] = await pool.query(
-      `SELECT p.*, soc.name AS society_name, soc.society_code,
+      `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
               st.name AS structure_name, st.structure_type
        FROM properties p
        LEFT JOIN societies soc ON p.society_id = soc.id
@@ -827,13 +833,14 @@ export const updateSocietyPropertyStatus = async (req, res) => {
       `UPDATE properties
        SET property_status = ?,
            hold_reason = ?,
-           hold_at = ${isHold ? "NOW()" : "NULL"}
+           hold_at = ${isHold ? "NOW()" : "NULL"},
+           status_updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
       [property_status, isHold ? hold_reason?.trim() || null : null, propertyId]
     );
 
     const [updatedRows] = await pool.query(
-      `SELECT p.*, soc.name AS society_name, soc.society_code,
+      `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
               st.name AS structure_name, st.structure_type
        FROM properties p
        LEFT JOIN societies soc ON p.society_id = soc.id
@@ -895,12 +902,12 @@ export const updateSocietyPropertyOccupancy = async (req, res) => {
 
     const { occupancy_status } = req.body;
     await pool.query(
-      "UPDATE properties SET occupancy_status = ? WHERE id = ?",
+      "UPDATE properties SET occupancy_status = ?, occupancy_updated_at = CURRENT_TIMESTAMP WHERE id = ?",
       [occupancy_status, propertyId]
     );
 
     const [updatedRows] = await pool.query(
-      `SELECT p.*, soc.name AS society_name, soc.society_code,
+      `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
               st.name AS structure_name, st.structure_type
        FROM properties p
        LEFT JOIN societies soc ON p.society_id = soc.id

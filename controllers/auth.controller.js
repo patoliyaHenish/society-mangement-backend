@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import pool from "../config/db.js";
+import { updateFileInS3 } from "../utils/s3.js";
 import { clearTokenCookie, setTokenCookie } from "../utils/generateToken.js";
 
 export const login = async (req, res) => {
@@ -220,12 +221,24 @@ export const updateProfile = async (req, res) => {
     const trimmedName = String(name || "").trim();
     const trimmedEmail = String(email || "").trim();
     const trimmedMobile = mobile !== undefined && mobile !== null ? String(mobile).trim() : null;
-    const nextProfileImage =
+    let nextProfileImage =
       profile_image !== undefined
         ? profile_image
         : profileImage !== undefined
           ? profileImage
           : undefined;
+
+    if (req.file) {
+      const [currentRows] = await pool.query(
+        "SELECT profile_image FROM users WHERE id = ? LIMIT 1",
+        [userId]
+      );
+      const oldProfileImage = currentRows[0]?.profile_image || null;
+      const uploaded = await updateFileInS3(req.file, oldProfileImage, "profiles");
+      if (uploaded?.url) {
+        nextProfileImage = uploaded.url;
+      }
+    }
 
     if (!trimmedName || !trimmedEmail) {
       return res.status(400).json({

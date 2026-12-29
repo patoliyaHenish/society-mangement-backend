@@ -70,7 +70,11 @@ INSERT INTO permissions (permissionName, description) VALUES
   ('societies.restore', 'Restore deleted societies'),
   ('societies.permanent_delete', 'Permanently delete societies'),
   ('society_structure.restore', 'Restore deleted society structures'),
-  ('society_structure.permanent_delete', 'Permanently delete society structures')
+  ('society_structure.permanent_delete', 'Permanently delete society structures'),
+  ('society_property.restore', 'Restore deleted properties'),
+  ('society_property.permanent_delete', 'Permanently delete properties'),
+  ('resident.restore', 'Restore deleted residents'),
+  ('resident.permanent_delete', 'Permanently delete residents')
 ON DUPLICATE KEY UPDATE
   description = VALUES(description);
 

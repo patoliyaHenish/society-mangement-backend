@@ -97,14 +97,18 @@ export const getResidents = async (req, res) => {
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
+        r.wp_number,
         r.email,
         r.move_in_date,
         r.notes,
+        r.status_reason,
         r.status,
         r.status_updated_at,
         r.created_at,
         r.updated_at,
         r.deleted_at,
+        r.deleted_by,
+        (SELECT du.name FROM users du WHERE du.id = r.deleted_by LIMIT 1) AS deleted_by_name,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -133,14 +137,18 @@ export const getResidents = async (req, res) => {
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
+        r.wp_number,
         r.email,
         r.move_in_date,
         r.notes,
+        r.status_reason,
         r.status,
         r.status_updated_at,
         r.created_at,
         r.updated_at,
         r.deleted_at,
+        r.deleted_by,
+        (SELECT du.name FROM users du WHERE du.id = r.deleted_by LIMIT 1) AS deleted_by_name,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -169,14 +177,18 @@ export const getResidents = async (req, res) => {
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
+        r.wp_number,
         r.email,
         r.move_in_date,
         r.notes,
+        r.status_reason,
         r.status,
         r.status_updated_at,
         r.created_at,
         r.updated_at,
         r.deleted_at,
+        r.deleted_by,
+        (SELECT du.name FROM users du WHERE du.id = r.deleted_by LIMIT 1) AS deleted_by_name,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -205,14 +217,18 @@ export const getResidents = async (req, res) => {
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
+        r.wp_number,
         r.email,
         r.move_in_date,
         r.notes,
+        r.status_reason,
         r.status,
         r.status_updated_at,
         r.created_at,
         r.updated_at,
         r.deleted_at,
+        r.deleted_by,
+        (SELECT du.name FROM users du WHERE du.id = r.deleted_by LIMIT 1) AS deleted_by_name,
         NULL AS property_id,
         NULL AS property_number,
         NULL AS property_type,
@@ -240,44 +256,9 @@ export const getResidents = async (req, res) => {
       params.push(societyId);
     }
 
-    if (req.query.resident_type && String(req.query.resident_type).trim()) {
-      conditions.push("t.resident_type = ?");
-      params.push(String(req.query.resident_type).trim());
-    }
-
-    if (req.query.property_type && String(req.query.property_type).trim()) {
-      conditions.push("t.property_type = ?");
-      params.push(String(req.query.property_type).trim());
-    }
-
-    if (req.query.property_number && String(req.query.property_number).trim()) {
-      conditions.push("t.property_number LIKE ?");
-      params.push(`%${String(req.query.property_number).trim()}%`);
-    }
-
-    if (req.query.structure_id && parsePositiveInt(req.query.structure_id)) {
-      conditions.push("t.structure_id = ?");
-      params.push(parsePositiveInt(req.query.structure_id));
-    }
-
     if (req.query.status && String(req.query.status).trim()) {
       conditions.push("t.status = ?");
       params.push(String(req.query.status).trim());
-    }
-
-    if (req.query.occupancy_status && String(req.query.occupancy_status).trim()) {
-      conditions.push("t.occupancy_status = ?");
-      params.push(String(req.query.occupancy_status).trim());
-    }
-
-    if (req.query.ownership_type && String(req.query.ownership_type).trim()) {
-      conditions.push("t.ownership_type = ?");
-      params.push(String(req.query.ownership_type).trim());
-    }
-
-    if (req.query.tenancy_status && String(req.query.tenancy_status).trim()) {
-      conditions.push("t.tenancy_status = ?");
-      params.push(String(req.query.tenancy_status).trim());
     }
 
     if (req.query.search && String(req.query.search).trim()) {
@@ -308,9 +289,25 @@ export const getResidents = async (req, res) => {
       conditions.push("t.mobile LIKE ?");
       params.push(`%${String(req.query.mobile).trim()}%`);
     }
+    if (req.query.created_at && String(req.query.created_at).trim()) {
+      conditions.push("DATE(t.created_at) = ?");
+      params.push(String(req.query.created_at).trim());
+    }
     if (req.query.deleted_at && String(req.query.deleted_at).trim()) {
       conditions.push("DATE(t.deleted_at) = ?");
       params.push(String(req.query.deleted_at).trim());
+    }
+    if (req.query.wp_number && String(req.query.wp_number).trim()) {
+      conditions.push("t.wp_number LIKE ?");
+      params.push(`%${String(req.query.wp_number).trim()}%`);
+    }
+    if (req.query.status_reason && String(req.query.status_reason).trim()) {
+      conditions.push("t.status_reason LIKE ?");
+      params.push(`%${String(req.query.status_reason).trim()}%`);
+    }
+    if (req.query.notes && String(req.query.notes).trim()) {
+      conditions.push("t.notes LIKE ?");
+      params.push(`%${String(req.query.notes).trim()}%`);
     }
     if (req.query.deleted_by && String(req.query.deleted_by).trim()) {
       conditions.push(
@@ -431,11 +428,20 @@ export const getResidentById = async (req, res) => {
     const { societyId, isSuperAdmin } = ctx;
     const [rows] =
       isSuperAdmin && !societyId
-        ? await pool.query("SELECT * FROM residents WHERE id = ? LIMIT 1", [
-            residentId,
-          ])
+        ? await pool.query(
+            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+             FROM residents r
+             LEFT JOIN users su ON r.status_updated_by = su.id
+             LEFT JOIN users du ON r.deleted_by = du.id
+             WHERE r.id = ? LIMIT 1`,
+            [residentId]
+          )
         : await pool.query(
-            "SELECT * FROM residents WHERE id = ? AND society_id = ? LIMIT 1",
+            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+             FROM residents r
+             LEFT JOIN users su ON r.status_updated_by = su.id
+             LEFT JOIN users du ON r.deleted_by = du.id
+             WHERE r.id = ? AND r.society_id = ? LIMIT 1`,
             [residentId, societyId]
           );
 
@@ -531,13 +537,14 @@ export const createResident = async (req, res) => {
         : (String(name || "").trim().split(/\s+/).slice(1).join(" ") || null);
 
       const [result] = await conn.query(
-        `INSERT INTO residents (society_id, first_name, last_name, mobile, email, move_in_date, notes, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO residents (society_id, first_name, last_name, mobile, wp_number, email, move_in_date, notes, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           societyId,
           firstNameVal,
           lastNameVal,
           String(mobile).trim(),
+          req.body.wp_number ? String(req.body.wp_number).trim() : null,
           email ? String(email).trim() : null,
           move_in_date || null,
           notes ? String(notes).trim() : null,
@@ -714,11 +721,20 @@ export const updateResident = async (req, res) => {
     const { societyId, isSuperAdmin } = ctx;
     const [existingRows] =
       isSuperAdmin && !societyId
-        ? await pool.query("SELECT * FROM residents WHERE id = ? LIMIT 1", [
-            residentId,
-          ])
+        ? await pool.query(
+            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+             FROM residents r
+             LEFT JOIN users su ON r.status_updated_by = su.id
+             LEFT JOIN users du ON r.deleted_by = du.id
+             WHERE r.id = ? LIMIT 1`,
+            [residentId]
+          )
         : await pool.query(
-            "SELECT * FROM residents WHERE id = ? AND society_id = ? LIMIT 1",
+            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+             FROM residents r
+             LEFT JOIN users su ON r.status_updated_by = su.id
+             LEFT JOIN users du ON r.deleted_by = du.id
+             WHERE r.id = ? AND r.society_id = ? LIMIT 1`,
             [residentId, societyId]
           );
 
@@ -790,12 +806,17 @@ export const updateResident = async (req, res) => {
 
     await pool.query(
       `UPDATE residents
-       SET first_name = ?, last_name = ?, mobile = ?, email = ?, move_in_date = ?, notes = ?
+       SET first_name = ?, last_name = ?, mobile = ?, wp_number = ?, email = ?, move_in_date = ?, notes = ?
        WHERE id = ? AND society_id = ?`,
       [
         nextFirstName,
         nextLastName,
         nextMobile,
+        req.body.wp_number !== undefined
+          ? req.body.wp_number
+            ? String(req.body.wp_number).trim()
+            : null
+          : existing.wp_number,
         nextEmail,
         nextMoveIn,
         nextNotes,
@@ -852,11 +873,20 @@ export const updateResidentStatus = async (req, res) => {
     const { societyId, isSuperAdmin } = ctx;
     const [existingRows] =
       isSuperAdmin && !societyId
-        ? await pool.query("SELECT * FROM residents WHERE id = ? LIMIT 1", [
-            residentId,
-          ])
+        ? await pool.query(
+            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+             FROM residents r
+             LEFT JOIN users su ON r.status_updated_by = su.id
+             LEFT JOIN users du ON r.deleted_by = du.id
+             WHERE r.id = ? LIMIT 1`,
+            [residentId]
+          )
         : await pool.query(
-            "SELECT * FROM residents WHERE id = ? AND society_id = ? LIMIT 1",
+            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+             FROM residents r
+             LEFT JOIN users su ON r.status_updated_by = su.id
+             LEFT JOIN users du ON r.deleted_by = du.id
+             WHERE r.id = ? AND r.society_id = ? LIMIT 1`,
             [residentId, societyId]
           );
 
@@ -867,12 +897,31 @@ export const updateResidentStatus = async (req, res) => {
       });
     }
 
+    const statusReason = req.body.status_reason
+      ? String(req.body.status_reason).trim()
+      : null;
+    const effectiveDate = req.body.effective_date
+      ? String(req.body.effective_date).trim()
+      : null;
+    const statusNotes = req.body.status_notes
+      ? String(req.body.status_notes).trim()
+      : null;
+    const statusUpdatedBy = req.user?.userId ?? req.user?.id ?? null;
+
     await pool.query(
-      "UPDATE residents SET status = ?, status_updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      `UPDATE residents
+       SET status = ?, status_updated_at = CURRENT_TIMESTAMP, status_updated_by = ?,
+           status_reason = ?, effective_date = ?, status_notes = ?
+       WHERE id = ?`,
       [
-      status,
-      residentId,
-    ]);
+        status,
+        statusUpdatedBy,
+        statusReason,
+        effectiveDate,
+        statusNotes,
+        residentId,
+      ]
+    );
 
     const [updated] = await pool.query(
       "SELECT * FROM residents WHERE id = ? LIMIT 1",
@@ -1338,6 +1387,21 @@ export const deleteResident = async (req, res) => {
     }
 
     const permanent = req.query.permanent === "true" || req.body?.permanent === true;
+    if (permanent) {
+      const [permRows] = await pool.query(
+        `SELECT 1 FROM role_permissions rp
+         JOIN permissions p ON rp.permissionId = p.id
+         JOIN users u ON u.role_id = rp.roleId
+         WHERE u.id = ? AND p.permissionName = 'resident.permanent_delete' LIMIT 1`,
+        [req.user?.userId ?? req.user?.id]
+      );
+      if (permRows.length === 0) {
+        return res.status(403).json({
+          success: false,
+          message: "Forbidden: missing resident.permanent_delete permission",
+        });
+      }
+    }
     const deletedBy = req.user?.userId ?? req.user?.id ?? null;
 
     if (permanent) {
@@ -1422,9 +1486,25 @@ export const searchResidents = async (req, res) => {
       conditions.push("t.mobile LIKE ?");
       params.push(`%${String(req.query.mobile).trim()}%`);
     }
+    if (req.query.created_at && String(req.query.created_at).trim()) {
+      conditions.push("DATE(t.created_at) = ?");
+      params.push(String(req.query.created_at).trim());
+    }
     if (req.query.deleted_at && String(req.query.deleted_at).trim()) {
       conditions.push("DATE(t.deleted_at) = ?");
       params.push(String(req.query.deleted_at).trim());
+    }
+    if (req.query.wp_number && String(req.query.wp_number).trim()) {
+      conditions.push("t.wp_number LIKE ?");
+      params.push(`%${String(req.query.wp_number).trim()}%`);
+    }
+    if (req.query.status_reason && String(req.query.status_reason).trim()) {
+      conditions.push("t.status_reason LIKE ?");
+      params.push(`%${String(req.query.status_reason).trim()}%`);
+    }
+    if (req.query.notes && String(req.query.notes).trim()) {
+      conditions.push("t.notes LIKE ?");
+      params.push(`%${String(req.query.notes).trim()}%`);
     }
     if (req.query.deleted_by && String(req.query.deleted_by).trim()) {
       conditions.push(
@@ -1991,14 +2071,18 @@ export const exportResidents = async (req, res) => {
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
+        r.wp_number,
         r.email,
         r.move_in_date,
         r.notes,
+        r.status_reason,
         r.status,
         r.status_updated_at,
         r.created_at,
         r.updated_at,
         r.deleted_at,
+        r.deleted_by,
+        (SELECT du.name FROM users du WHERE du.id = r.deleted_by LIMIT 1) AS deleted_by_name,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -2031,14 +2115,18 @@ export const exportResidents = async (req, res) => {
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
+        r.wp_number,
         r.email,
         r.move_in_date,
         r.notes,
+        r.status_reason,
         r.status,
         r.status_updated_at,
         r.created_at,
         r.updated_at,
         r.deleted_at,
+        r.deleted_by,
+        (SELECT du.name FROM users du WHERE du.id = r.deleted_by LIMIT 1) AS deleted_by_name,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -2071,14 +2159,18 @@ export const exportResidents = async (req, res) => {
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
+        r.wp_number,
         r.email,
         r.move_in_date,
         r.notes,
+        r.status_reason,
         r.status,
         r.status_updated_at,
         r.created_at,
         r.updated_at,
         r.deleted_at,
+        r.deleted_by,
+        (SELECT du.name FROM users du WHERE du.id = r.deleted_by LIMIT 1) AS deleted_by_name,
         p.id AS property_id,
         p.property_number,
         p.property_type,
@@ -2090,7 +2182,7 @@ export const exportResidents = async (req, res) => {
         NULL AS ownership_type,
         NULL AS ownership_percentage,
         pfm.relationship,
-        rel_r.name AS related_to_name,
+        TRIM(CONCAT_WS(' ', rel_r.first_name, NULLIF(rel_r.last_name, ''))) AS related_to_name,
         NULL AS rel_start_date,
         NULL AS rel_end_date,
         NULL AS tenancy_status,
@@ -2112,14 +2204,18 @@ export const exportResidents = async (req, res) => {
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
         r.mobile,
+        r.wp_number,
         r.email,
         r.move_in_date,
         r.notes,
+        r.status_reason,
         r.status,
         r.status_updated_at,
         r.created_at,
         r.updated_at,
         r.deleted_at,
+        r.deleted_by,
+        (SELECT du.name FROM users du WHERE du.id = r.deleted_by LIMIT 1) AS deleted_by_name,
         NULL AS property_id,
         NULL AS property_number,
         NULL AS property_type,
@@ -2152,44 +2248,9 @@ export const exportResidents = async (req, res) => {
       params.push(societyId);
     }
 
-    if (req.query.resident_type && String(req.query.resident_type).trim()) {
-      conditions.push("t.resident_type = ?");
-      params.push(String(req.query.resident_type).trim());
-    }
-
-    if (req.query.property_type && String(req.query.property_type).trim()) {
-      conditions.push("t.property_type = ?");
-      params.push(String(req.query.property_type).trim());
-    }
-
-    if (req.query.property_number && String(req.query.property_number).trim()) {
-      conditions.push("t.property_number LIKE ?");
-      params.push(`%${String(req.query.property_number).trim()}%`);
-    }
-
-    if (req.query.structure_id && parsePositiveInt(req.query.structure_id)) {
-      conditions.push("t.structure_id = ?");
-      params.push(parsePositiveInt(req.query.structure_id));
-    }
-
     if (req.query.status && String(req.query.status).trim()) {
       conditions.push("t.status = ?");
       params.push(String(req.query.status).trim());
-    }
-
-    if (req.query.occupancy_status && String(req.query.occupancy_status).trim()) {
-      conditions.push("t.occupancy_status = ?");
-      params.push(String(req.query.occupancy_status).trim());
-    }
-
-    if (req.query.ownership_type && String(req.query.ownership_type).trim()) {
-      conditions.push("t.ownership_type = ?");
-      params.push(String(req.query.ownership_type).trim());
-    }
-
-    if (req.query.tenancy_status && String(req.query.tenancy_status).trim()) {
-      conditions.push("t.tenancy_status = ?");
-      params.push(String(req.query.tenancy_status).trim());
     }
 
     if (req.query.search && String(req.query.search).trim()) {
@@ -2220,9 +2281,25 @@ export const exportResidents = async (req, res) => {
       conditions.push("t.mobile LIKE ?");
       params.push(`%${String(req.query.mobile).trim()}%`);
     }
+    if (req.query.created_at && String(req.query.created_at).trim()) {
+      conditions.push("DATE(t.created_at) = ?");
+      params.push(String(req.query.created_at).trim());
+    }
     if (req.query.deleted_at && String(req.query.deleted_at).trim()) {
       conditions.push("DATE(t.deleted_at) = ?");
       params.push(String(req.query.deleted_at).trim());
+    }
+    if (req.query.wp_number && String(req.query.wp_number).trim()) {
+      conditions.push("t.wp_number LIKE ?");
+      params.push(`%${String(req.query.wp_number).trim()}%`);
+    }
+    if (req.query.status_reason && String(req.query.status_reason).trim()) {
+      conditions.push("t.status_reason LIKE ?");
+      params.push(`%${String(req.query.status_reason).trim()}%`);
+    }
+    if (req.query.notes && String(req.query.notes).trim()) {
+      conditions.push("t.notes LIKE ?");
+      params.push(`%${String(req.query.notes).trim()}%`);
     }
     if (req.query.deleted_by && String(req.query.deleted_by).trim()) {
       conditions.push(

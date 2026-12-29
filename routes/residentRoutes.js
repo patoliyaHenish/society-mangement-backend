@@ -111,7 +111,7 @@ router.patch(
 );
 router.patch(
   "/:id/restore",
-  authorizePermission("resident.delete"),
+  authorizePermission("resident.restore"),
   restoreResident
 );
 router.delete(

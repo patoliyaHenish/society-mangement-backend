@@ -195,6 +195,12 @@ export const getStructureOptions = async (req, res) => {
       conditions.push("DATE(s.status_updated_at) = ?");
       params.push(String(req.query.status_updated_at).trim());
     }
+    if (req.query.status_updated_by && String(req.query.status_updated_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users su WHERE su.id = s.status_updated_by AND su.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.status_updated_by).trim()}%`);
+    }
     const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
 
     const [rows] = await pool.query(
@@ -242,7 +248,7 @@ export const getSocietyOptions = async (req, res) => {
     const [rows] = await pool.query(
       `SELECT id, name, society_code
        FROM societies
-       WHERE deleted_at IS NULL AND status = 'active'
+       WHERE deleted_at IS NULL
        ORDER BY name ASC`
     );
 
@@ -358,6 +364,12 @@ export const getSocietyStructures = async (req, res) => {
       conditions.push("DATE(s.status_updated_at) = ?");
       params.push(String(req.query.status_updated_at).trim());
     }
+    if (req.query.status_updated_by && String(req.query.status_updated_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users su WHERE su.id = s.status_updated_by AND su.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.status_updated_by).trim()}%`);
+    }
     const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
 
     const [countRows] = await pool.query(
@@ -371,11 +383,12 @@ export const getSocietyStructures = async (req, res) => {
 
     if (isFlat) {
       const [rows] = await pool.query(
-        `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.created_at, s.updated_at, s.deleted_at, s.deleted_by, du.name AS deleted_by_name
+        `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.status_updated_by, su.name AS status_updated_by_name, s.created_at, s.updated_at, s.deleted_at, s.deleted_by, du.name AS deleted_by_name
          FROM society_structures s
          LEFT JOIN societies soc ON s.society_id = soc.id
          LEFT JOIN society_structures p ON s.parent_id = p.id
          LEFT JOIN users du ON s.deleted_by = du.id
+         LEFT JOIN users su ON s.status_updated_by = su.id
          WHERE ${whereClause}
          ORDER BY s.display_order ASC, s.id ASC
          LIMIT ? OFFSET ?`,
@@ -395,11 +408,12 @@ export const getSocietyStructures = async (req, res) => {
     }
 
     const [rows] = await pool.query(
-      `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.created_at, s.updated_at, s.deleted_at, s.deleted_by, du.name AS deleted_by_name
+      `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.status_updated_by, su.name AS status_updated_by_name, s.created_at, s.updated_at, s.deleted_at, s.deleted_by, du.name AS deleted_by_name
        FROM society_structures s
        LEFT JOIN societies soc ON s.society_id = soc.id
        LEFT JOIN society_structures p ON s.parent_id = p.id
        LEFT JOIN users du ON s.deleted_by = du.id
+       LEFT JOIN users su ON s.status_updated_by = su.id
        WHERE ${whereClause}
        ORDER BY s.display_order ASC, s.id ASC`,
       params
@@ -736,7 +750,7 @@ export const updateSocietyStructure = async (req, res) => {
 
       await connection.query(
         `UPDATE society_structures
-         SET society_id = ?, name = ?, structure_type = ?, parent_id = ?, display_order = ?, status = ?, status_updated_at = ${nextStatus !== existing.status ? "CURRENT_TIMESTAMP" : "status_updated_at"}
+         SET society_id = ?, name = ?, structure_type = ?, parent_id = ?, display_order = ?, status = ?, status_updated_at = ${nextStatus !== existing.status ? "CURRENT_TIMESTAMP" : "status_updated_at"}, status_updated_by = ${nextStatus !== existing.status ? "?" : "status_updated_by"}
          WHERE id = ?`,
         [
           effectiveSocietyId,
@@ -745,6 +759,7 @@ export const updateSocietyStructure = async (req, res) => {
           nextParentId,
           nextDisplayOrder,
           nextStatus,
+          ...(nextStatus !== existing.status ? [req.user?.userId ?? req.user?.id ?? null] : []),
           structureId,
         ]
       );
@@ -836,7 +851,7 @@ export const updateSocietyStructureStatus = async (req, res) => {
     }
 
     await pool.query(
-      "UPDATE society_structures SET status = ?, status_updated_at = CURRENT_TIMESTAMP WHERE id = ? AND society_id = ?",
+      "UPDATE society_structures SET status = ?, status_updated_at = CURRENT_TIMESTAMP, status_updated_by = ? WHERE id = ? AND society_id = ?",
       [status, structureId, societyId]
     );
 
@@ -1024,8 +1039,14 @@ export const deleteSocietyStructure = async (req, res) => {
 
     const permanent = req.query.permanent === "true" || req.body?.permanent === true;
     if (permanent) {
-      const userPerms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-      if (!userPerms.includes("society_structure.permanent_delete")) {
+      const [permRows] = await pool.query(
+        `SELECT 1 FROM role_permissions rp
+         JOIN permissions p ON rp.permissionId = p.id
+         JOIN users u ON u.role_id = rp.roleId
+         WHERE u.id = ? AND p.permissionName = 'society_structure.permanent_delete' LIMIT 1`,
+        [req.user?.userId ?? req.user?.id]
+      );
+      if (permRows.length === 0) {
         return res.status(403).json({
           success: false,
           message: "Forbidden: missing society_structure.permanent_delete permission",

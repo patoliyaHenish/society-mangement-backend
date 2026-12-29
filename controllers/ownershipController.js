@@ -92,7 +92,7 @@ export const getOwnerships = async (req, res) => {
     }
     if (search) {
       const like = `%${search}%`;
-      conditions.push("(r.name LIKE ? OR r.mobile LIKE ? OR p.property_number LIKE ?)");
+      conditions.push("(TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) LIKE ? OR r.mobile LIKE ? OR p.property_number LIKE ?)");
       params.push(like, like, like);
     }
 
@@ -127,7 +127,7 @@ export const getOwnerships = async (req, res) => {
         p.structure_id,
         ss.name AS structure_name,
         s.name AS society_name,
-        r.name AS resident_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS resident_name,
         r.mobile AS resident_mobile,
         r.email AS resident_email,
         r.resident_code
@@ -185,7 +185,7 @@ export const getOwnershipById = async (req, res) => {
         p.structure_id,
         ss.name AS structure_name,
         s.name AS society_name,
-        r.name AS resident_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS resident_name,
         r.mobile AS resident_mobile,
         r.email AS resident_email,
         r.resident_code
@@ -215,7 +215,7 @@ export const getOwnershipById = async (req, res) => {
         po.status,
         po.notes,
         po.created_at,
-        r.name AS resident_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS resident_name,
         r.mobile AS resident_mobile,
         r.resident_code
        FROM property_owners po

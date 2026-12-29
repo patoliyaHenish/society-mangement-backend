@@ -21,9 +21,11 @@ export const getSocieties = async (req, res) => {
       ["city", "s.city"],
       ["state", "s.state"],
       ["pincode", "s.pincode"],
+      ["note", "s.note"],
       ["admin_name", "a.name"],
       ["admin_email", "a.email"],
       ["admin_mobile", "a.mobile"],
+      ["status_updated_by", "su.name"],
       ["deleted_by", "du.name"],
     ];
 
@@ -75,6 +77,7 @@ export const getSocieties = async (req, res) => {
       `SELECT COUNT(*) AS total
        FROM societies s
        LEFT JOIN users du ON s.deleted_by = du.id
+       LEFT JOIN users su ON s.status_updated_by = su.id
        LEFT JOIN roles ar ON ar.roleName = 'resident_owner'
        LEFT JOIN users a ON a.society_id = s.id AND a.role_id = ar.id AND a.deleted_at IS NULL
        WHERE ${whereClause}`,
@@ -83,7 +86,7 @@ export const getSocieties = async (req, res) => {
     const total = countRows[0]?.total || 0;
 
     const [rows] = await pool.query(
-      `SELECT s.*, u.name AS created_by_name, du.name AS deleted_by_name,
+      `SELECT s.*, u.name AS created_by_name, du.name AS deleted_by_name, su.name AS status_updated_by_name,
               a.id AS admin_id, a.name AS admin_name, a.email AS admin_email,
               a.mobile AS admin_mobile, a.status AS admin_status,
               a.status_updated_at AS admin_status_updated_at,
@@ -91,6 +94,7 @@ export const getSocieties = async (req, res) => {
        FROM societies s
        LEFT JOIN users u ON s.created_by = u.id
        LEFT JOIN users du ON s.deleted_by = du.id
+       LEFT JOIN users su ON s.status_updated_by = su.id
        LEFT JOIN roles ar ON ar.roleName = 'resident_owner'
        LEFT JOIN users a ON a.society_id = s.id AND a.role_id = ar.id AND a.deleted_at IS NULL
        WHERE ${whereClause}
@@ -349,7 +353,8 @@ export const updateSociety = async (req, res) => {
         pincode = COALESCE(?, pincode),
         status = COALESCE(?, status),
         theme_color = COALESCE(?, theme_color),
-        status_updated_at = ${statusChanged ? "CURRENT_TIMESTAMP" : "status_updated_at"}
+        status_updated_at = ${statusChanged ? "CURRENT_TIMESTAMP" : "status_updated_at"},
+        status_updated_by = ${statusChanged ? "?" : "status_updated_by"}
       WHERE id = ? AND deleted_at IS NULL`,
       [
         society_code ?? null,
@@ -367,6 +372,7 @@ export const updateSociety = async (req, res) => {
         pincode ?? null,
         status ?? null,
         theme_color ?? null,
+        ...(statusChanged ? [req.user?.userId ?? req.user?.id ?? null] : []),
         id,
       ]
     );
@@ -412,8 +418,14 @@ export const deleteSociety = async (req, res) => {
     const { id } = req.params;
     const permanent = req.query.permanent === "true" || req.body?.permanent === true;
     if (permanent) {
-      const userPerms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-      if (!userPerms.includes("societies.permanent_delete")) {
+      const [permRows] = await pool.query(
+        `SELECT 1 FROM role_permissions rp
+         JOIN permissions p ON rp.permissionId = p.id
+         JOIN users u ON u.role_id = rp.roleId
+         WHERE u.id = ? AND p.permissionName = 'societies.permanent_delete' LIMIT 1`,
+        [req.user?.userId ?? req.user?.id]
+      );
+      if (permRows.length === 0) {
         return res.status(403).json({
           success: false,
           message: "Forbidden: missing societies.permanent_delete permission",

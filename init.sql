@@ -520,3 +520,29 @@ ALTER TABLE properties
 ALTER TABLE residents
   ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS deleted_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+-- Add status_updated_by to societies and society_structures
+ALTER TABLE societies
+  ADD COLUMN IF NOT EXISTS status_updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+ALTER TABLE society_structures
+  ADD COLUMN IF NOT EXISTS status_updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+-- Add status_updated_by to properties
+ALTER TABLE properties
+  ADD COLUMN IF NOT EXISTS status_updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+-- Add wp_number to residents
+ALTER TABLE residents
+  ADD COLUMN IF NOT EXISTS wp_number VARCHAR(20) NULL AFTER mobile;
+
+-- Add occupancy_updated_by to properties
+ALTER TABLE properties
+  ADD COLUMN IF NOT EXISTS occupancy_updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+-- Add status change metadata columns to residents
+ALTER TABLE residents
+  ADD COLUMN IF NOT EXISTS status_reason VARCHAR(500) NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS effective_date DATE NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS status_notes TEXT NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS status_updated_by BIGINT UNSIGNED NULL DEFAULT NULL;

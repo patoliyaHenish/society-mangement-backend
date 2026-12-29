@@ -56,7 +56,7 @@ const resolveActiveSocietyContext = async (req) => {
     return { error: { status: 404, message: "Society not found" } };
   }
 
-  if (societyRows[0].status !== "active") {
+  if (!isSuperAdmin && societyRows[0].status !== "active") {
     return {
       error: {
         status: 403,
@@ -190,6 +190,16 @@ export const getSocietyProperties = async (req, res) => {
       conditions.push("DATE(p.deleted_at) = ?");
       params.push(String(req.query.deleted_at).trim());
     }
+    if (req.query.notes && String(req.query.notes).trim()) {
+      conditions.push("p.notes LIKE ?");
+      params.push(`%${String(req.query.notes).trim()}%`);
+    }
+    if (req.query.status_updated_by && String(req.query.status_updated_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users su WHERE su.id = p.status_updated_by AND su.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.status_updated_by).trim()}%`);
+    }
     if (req.query.deleted_by && String(req.query.deleted_by).trim()) {
       conditions.push(
         "EXISTS (SELECT 1 FROM users du WHERE du.id = p.deleted_by AND du.name LIKE ?)"
@@ -225,6 +235,34 @@ export const getSocietyProperties = async (req, res) => {
       } else {
         conditions.push("LOWER(TRIM(p.bhk_type)) = LOWER(?)");
         params.push(bhkVal);
+      }
+    }
+
+    if (req.query.floor_name && String(req.query.floor_name).trim()) {
+      const floorVal = String(req.query.floor_name).trim();
+      if (floorVal.toLowerCase() === "none") {
+        conditions.push(
+          "NOT EXISTS (SELECT 1 FROM property_floors pf WHERE pf.property_id = p.id)"
+        );
+      } else {
+        conditions.push(
+          "EXISTS (SELECT 1 FROM property_floors pf WHERE pf.property_id = p.id AND LOWER(TRIM(pf.floor_name)) LIKE LOWER(?))"
+        );
+        params.push(`%${floorVal}%`);
+      }
+    }
+
+    if (req.query.floor_name && String(req.query.floor_name).trim()) {
+      const floorVal = String(req.query.floor_name).trim();
+      if (floorVal.toLowerCase() === "none") {
+        conditions.push(
+          "NOT EXISTS (SELECT 1 FROM property_floors pf WHERE pf.property_id = p.id)"
+        );
+      } else {
+        conditions.push(
+          "EXISTS (SELECT 1 FROM property_floors pf WHERE pf.property_id = p.id AND LOWER(TRIM(pf.floor_name)) LIKE LOWER(?))"
+        );
+        params.push(`%${floorVal}%`);
       }
     }
 
@@ -281,6 +319,12 @@ export const getSocietyProperties = async (req, res) => {
       conditions.push("DATE(p.occupancy_updated_at) = ?");
       params.push(String(req.query.occupancy_updated_at).trim());
     }
+    if (req.query.occupancy_updated_by && String(req.query.occupancy_updated_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users ou WHERE ou.id = p.occupancy_updated_by AND ou.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.occupancy_updated_by).trim()}%`);
+    }
 
     const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
 
@@ -314,10 +358,16 @@ export const getSocietyProperties = async (req, res) => {
               p.structure_id, st.name AS structure_name, st.structure_type,
               p.property_number, p.property_type, p.bhk_type, p.area, p.area_unit,
               p.occupancy_status, p.property_status, p.hold_reason, p.hold_at,
-              p.notes, p.status_updated_at, p.occupancy_updated_at, p.created_at, p.updated_at
+              p.notes, p.status_updated_at, p.status_updated_by, su.name AS status_updated_by_name,
+              p.occupancy_updated_at, p.occupancy_updated_by, ou.name AS occupancy_updated_by_name,
+              p.deleted_at, p.deleted_by, du.name AS deleted_by_name,
+              p.created_at, p.updated_at
        FROM properties p
        LEFT JOIN societies soc ON p.society_id = soc.id
        LEFT JOIN society_structures st ON p.structure_id = st.id
+       LEFT JOIN users su ON p.status_updated_by = su.id
+       LEFT JOIN users ou ON p.occupancy_updated_by = ou.id
+       LEFT JOIN users du ON p.deleted_by = du.id
        WHERE ${whereClause}
        ORDER BY ${sortCol} ${sortDir}
        LIMIT ? OFFSET ?`,
@@ -389,20 +439,26 @@ export const getSocietyPropertyById = async (req, res) => {
       isSuperAdmin && !societyId
         ? await pool.query(
             `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
-                    st.name AS structure_name, st.structure_type
+                    st.name AS structure_name, st.structure_type,
+                    su.name AS status_updated_by_name, ou.name AS occupancy_updated_by_name
              FROM properties p
              LEFT JOIN societies soc ON p.society_id = soc.id
              LEFT JOIN society_structures st ON p.structure_id = st.id
+             LEFT JOIN users su ON p.status_updated_by = su.id
+             LEFT JOIN users ou ON p.occupancy_updated_by = ou.id
              WHERE p.id = ?
              LIMIT 1`,
             [propertyId]
           )
         : await pool.query(
             `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
-                    st.name AS structure_name, st.structure_type
+                    st.name AS structure_name, st.structure_type,
+                    su.name AS status_updated_by_name, ou.name AS occupancy_updated_by_name
              FROM properties p
              LEFT JOIN societies soc ON p.society_id = soc.id
              LEFT JOIN society_structures st ON p.structure_id = st.id
+             LEFT JOIN users su ON p.status_updated_by = su.id
+             LEFT JOIN users ou ON p.occupancy_updated_by = ou.id
              WHERE p.id = ? AND p.society_id = ?
              LIMIT 1`,
             [propertyId, societyId]
@@ -848,9 +904,10 @@ export const updateSocietyPropertyStatus = async (req, res) => {
        SET property_status = ?,
            hold_reason = ?,
            hold_at = ${isHold ? "NOW()" : "NULL"},
-           status_updated_at = CURRENT_TIMESTAMP
+           status_updated_at = CURRENT_TIMESTAMP,
+           status_updated_by = ?
        WHERE id = ?`,
-      [property_status, isHold ? hold_reason?.trim() || null : null, propertyId]
+      [property_status, isHold ? hold_reason?.trim() || null : null, req.user?.userId ?? req.user?.id ?? null, propertyId]
     );
 
     const [updatedRows] = await pool.query(
@@ -916,8 +973,8 @@ export const updateSocietyPropertyOccupancy = async (req, res) => {
 
     const { occupancy_status } = req.body;
     await pool.query(
-      "UPDATE properties SET occupancy_status = ?, occupancy_updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-      [occupancy_status, propertyId]
+      "UPDATE properties SET occupancy_status = ?, occupancy_updated_at = CURRENT_TIMESTAMP, occupancy_updated_by = ? WHERE id = ?",
+      [occupancy_status, req.user?.userId ?? req.user?.id ?? null, propertyId]
     );
 
     const [updatedRows] = await pool.query(
@@ -983,6 +1040,21 @@ export const deleteSocietyProperty = async (req, res) => {
     }
 
     const permanent = req.query.permanent === "true" || req.body?.permanent === true;
+    if (permanent) {
+      const [permRows] = await pool.query(
+        `SELECT 1 FROM role_permissions rp
+         JOIN permissions p ON rp.permissionId = p.id
+         JOIN users u ON u.role_id = rp.roleId
+         WHERE u.id = ? AND p.permissionName = 'society_property.permanent_delete' LIMIT 1`,
+        [req.user?.userId ?? req.user?.id]
+      );
+      if (permRows.length === 0) {
+        return res.status(403).json({
+          success: false,
+          message: "Forbidden: missing society_property.permanent_delete permission",
+        });
+      }
+    }
     const deletedBy = req.user?.userId ?? req.user?.id ?? null;
 
     if (permanent) {

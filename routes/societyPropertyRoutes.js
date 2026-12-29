@@ -65,7 +65,7 @@ router.patch(
 
 router.patch(
   "/:id/restore",
-  authorizePermission("society_property.delete"),
+  authorizePermission("society_property.restore"),
   restoreSocietyProperty
 );
 

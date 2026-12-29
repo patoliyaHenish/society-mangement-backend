@@ -614,3 +614,30 @@ ALTER TABLE property_owners
 -- 8. Ownership audit: composite index for active ownership lookups & locking
 CREATE INDEX idx_po_society_property_status
   ON property_owners (society_id, property_id, status);
+
+-- 9. Multi-Floor Property Ownership and Tenancy Management
+-- Extend existing property_floors table with floor_number, status, and composite unique key
+ALTER TABLE property_floors
+  ADD COLUMN IF NOT EXISTS floor_number INT NULL DEFAULT NULL AFTER floor_name,
+  ADD COLUMN IF NOT EXISTS status ENUM('active', 'inactive') NOT NULL DEFAULT 'active' AFTER display_order,
+  ADD UNIQUE INDEX IF NOT EXISTS uq_property_floor_number (society_id, property_id, floor_number),
+  ADD UNIQUE INDEX IF NOT EXISTS uq_property_floor_scope (society_id, property_id, id),
+  ADD INDEX IF NOT EXISTS idx_property_floors_status (society_id, property_id, status);
+
+-- Add nullable floor_id to property_owners (NULL = Whole Property)
+ALTER TABLE property_owners
+  ADD COLUMN IF NOT EXISTS floor_id BIGINT UNSIGNED NULL DEFAULT NULL AFTER property_id,
+  ADD INDEX IF NOT EXISTS idx_po_society_property_floor_status (society_id, property_id, floor_id, status),
+  ADD CONSTRAINT fk_po_floor
+    FOREIGN KEY (society_id, property_id, floor_id)
+    REFERENCES property_floors (society_id, property_id, id)
+    ON DELETE RESTRICT;
+
+-- Add nullable floor_id to property_tenants (NULL = Whole Property)
+ALTER TABLE property_tenants
+  ADD COLUMN IF NOT EXISTS floor_id BIGINT UNSIGNED NULL DEFAULT NULL AFTER property_id,
+  ADD INDEX IF NOT EXISTS idx_pt_society_property_floor_status (society_id, property_id, floor_id, status),
+  ADD CONSTRAINT fk_pt_floor
+    FOREIGN KEY (society_id, property_id, floor_id)
+    REFERENCES property_floors (society_id, property_id, id)
+    ON DELETE RESTRICT;

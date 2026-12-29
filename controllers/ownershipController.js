@@ -56,6 +56,8 @@ export const getOwnerships = async (req, res) => {
     const mobile = String(req.query.mobile || "").trim();
     const structureId = parsePositiveInt(req.query.structure_id);
     const propertyId = parsePositiveInt(req.query.property_id);
+    const floorId = parsePositiveInt(req.query.floor_id);
+    const ownershipScope = String(req.query.ownership_scope || "").trim();
     const ownershipType = String(req.query.ownership_type || "").trim();
     const status = String(req.query.status || "").trim();
     const startDate = String(req.query.start_date || "").trim();
@@ -81,6 +83,15 @@ export const getOwnerships = async (req, res) => {
     if (propertyId) {
       conditions.push("po.property_id = ?");
       params.push(propertyId);
+    }
+    if (floorId) {
+      conditions.push("po.floor_id = ?");
+      params.push(floorId);
+    }
+    if (ownershipScope === "whole_property") {
+      conditions.push("po.floor_id IS NULL");
+    } else if (ownershipScope === "floor") {
+      conditions.push("po.floor_id IS NOT NULL");
     }
     if (ownershipType) {
       conditions.push("po.ownership_type = ?");
@@ -155,6 +166,11 @@ export const getOwnerships = async (req, res) => {
       `SELECT
         po.id,
         po.property_id,
+        po.floor_id,
+        pf.floor_name,
+        pf.floor_number,
+        pf.status AS floor_status,
+        CASE WHEN po.floor_id IS NULL THEN 'whole_property' ELSE 'floor' END AS ownership_scope,
         po.resident_id,
         po.ownership_type,
         po.ownership_percentage,
@@ -183,6 +199,7 @@ export const getOwnerships = async (req, res) => {
         r.resident_code
        FROM property_owners po
        INNER JOIN properties p ON po.property_id = p.id
+       LEFT JOIN property_floors pf ON po.floor_id = pf.id
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
        INNER JOIN residents r ON po.resident_id = r.id
@@ -230,6 +247,10 @@ export const getOwnershipById = async (req, res) => {
     const [rows] = await pool.query(
       `SELECT
         po.*,
+        pf.floor_name,
+        pf.floor_number,
+        pf.status AS floor_status,
+        CASE WHEN po.floor_id IS NULL THEN 'whole_property' ELSE 'floor' END AS ownership_scope,
         du.name AS document_uploaded_by_name,
         p.property_number,
         p.property_type,
@@ -243,6 +264,7 @@ export const getOwnershipById = async (req, res) => {
         r.resident_code
        FROM property_owners po
        INNER JOIN properties p ON po.property_id = p.id
+       LEFT JOIN property_floors pf ON po.floor_id = pf.id
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
        LEFT JOIN users du ON po.document_uploaded_by = du.id
@@ -260,6 +282,10 @@ export const getOwnershipById = async (req, res) => {
     const [history] = await pool.query(
       `SELECT
         po.id,
+        po.floor_id,
+        pf.floor_name,
+        pf.floor_number,
+        CASE WHEN po.floor_id IS NULL THEN 'whole_property' ELSE 'floor' END AS ownership_scope,
         po.resident_id,
         po.ownership_type,
         po.ownership_percentage,
@@ -280,6 +306,7 @@ export const getOwnershipById = async (req, res) => {
         r.resident_code
        FROM property_owners po
        INNER JOIN residents r ON po.resident_id = r.id
+       LEFT JOIN property_floors pf ON po.floor_id = pf.id
        LEFT JOIN users du ON po.document_uploaded_by = du.id
        WHERE po.property_id = ?
        ORDER BY po.start_date DESC, po.id DESC`,
@@ -334,11 +361,15 @@ export const getPropertyOwnershipHistory = async (req, res) => {
     const [history] = await pool.query(
       `SELECT
         po.*,
+        pf.floor_name,
+        pf.floor_number,
+        CASE WHEN po.floor_id IS NULL THEN 'whole_property' ELSE 'floor' END AS ownership_scope,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS resident_name,
         r.mobile AS resident_mobile,
         r.resident_code
        FROM property_owners po
        INNER JOIN residents r ON po.resident_id = r.id
+       LEFT JOIN property_floors pf ON po.floor_id = pf.id
        LEFT JOIN users du ON po.document_uploaded_by = du.id
        WHERE po.property_id = ?
        ORDER BY po.status = 'active' DESC, po.start_date DESC, po.id DESC`,
@@ -413,6 +444,8 @@ export const createOwnership = async (req, res) => {
     const {
       society_id,
       property_id,
+      floor_id = null,
+      ownership_scope = null,
       resident_id,
       ownership_type = "primary",
       ownership_percentage = 100,
@@ -429,6 +462,14 @@ export const createOwnership = async (req, res) => {
       : scope.societyId;
     const propertyId = parsePositiveInt(property_id);
     const residentId = parsePositiveInt(resident_id);
+    const requestedScope = ownership_scope ? String(ownership_scope).trim() : null;
+    const parsedFloorId = requestedScope === "whole_property" ? null : parsePositiveInt(floor_id);
+    if (requestedScope === "floor" && !parsedFloorId) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a floor for floor-level ownership",
+      });
+    }
     const pct = Number(ownership_percentage);
     let documentUrl = req.body?.document_url || null;
     let documentName = null;
@@ -511,21 +552,73 @@ export const createOwnership = async (req, res) => {
       });
     }
 
+    if (parsedFloorId) {
+      const [floorRows] = await conn.query(
+        "SELECT id, status, floor_name FROM property_floors WHERE id = ? AND society_id = ? AND property_id = ? LIMIT 1",
+        [parsedFloorId, societyId, propertyId]
+      );
+      if (floorRows.length === 0) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Selected floor does not belong to the selected property",
+        });
+      }
+      if (floorRows[0].status !== "active") {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Only active floors are available for new ownership assignments",
+        });
+      }
+    }
+
     let warning = null;
     if (status === "active") {
-      const [activeOwners] = await conn.query(
-        `SELECT id, resident_id, ownership_type, ownership_percentage
+      const [allActiveOwners] = await conn.query(
+        `SELECT id, floor_id, resident_id, ownership_type, ownership_percentage
          FROM property_owners
          WHERE society_id = ? AND property_id = ? AND status = 'active'
          FOR UPDATE`,
         [societyId, propertyId]
       );
 
+      // Conflict prevention between whole-property and floor-level ownership
+      if (parsedFloorId === null) {
+        const hasFloorOwnership = allActiveOwners.some((o) => o.floor_id !== null);
+        if (hasFloorOwnership) {
+          await conn.rollback();
+          return res.status(409).json({
+            success: false,
+            message:
+              "Cannot assign whole-property ownership while active floor-level ownership records exist for this property",
+          });
+        }
+      } else {
+        const hasWholePropertyOwnership = allActiveOwners.some((o) => o.floor_id === null);
+        if (hasWholePropertyOwnership) {
+          await conn.rollback();
+          return res.status(409).json({
+            success: false,
+            message:
+              "Cannot assign floor-level ownership while active whole-property ownership exists for this property",
+          });
+        }
+      }
+
+      const activeOwners = allActiveOwners.filter((o) =>
+        parsedFloorId === null
+          ? o.floor_id === null
+          : Number(o.floor_id) === parsedFloorId
+      );
+
       if (activeOwners.some((o) => Number(o.resident_id) === residentId)) {
         await conn.rollback();
         return res.status(409).json({
           success: false,
-          message: "This resident already has an active ownership record for this property",
+          message: parsedFloorId
+            ? "This resident already has an active ownership record for this floor"
+            : "This resident already has an active ownership record for this property",
         });
       }
 
@@ -536,7 +629,9 @@ export const createOwnership = async (req, res) => {
         await conn.rollback();
         return res.status(409).json({
           success: false,
-          message: "Only one active Primary Owner is allowed per property at a time",
+          message: parsedFloorId
+            ? "Only one active Primary Owner is allowed per floor at a time"
+            : "Only one active Primary Owner is allowed per property at a time",
         });
       }
 
@@ -559,11 +654,12 @@ export const createOwnership = async (req, res) => {
 
     const [result] = await conn.query(
       `INSERT INTO property_owners
-       (society_id, property_id, resident_id, ownership_type, ownership_percentage, start_date, end_date, status, notes, document_number, registration_date, document_url, document_name, document_size, document_uploaded_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (society_id, property_id, floor_id, resident_id, ownership_type, ownership_percentage, start_date, end_date, status, notes, document_number, registration_date, document_url, document_name, document_size, document_uploaded_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         societyId,
         propertyId,
+        parsedFloorId,
         residentId,
         ownership_type,
         pct,
@@ -656,6 +752,66 @@ export const updateOwnership = async (req, res) => {
     }
 
     const nextType = body.ownership_type ?? existing.ownership_type;
+    const nextPropertyId =
+      body.property_id !== undefined && body.property_id !== ""
+        ? parsePositiveInt(body.property_id) || existing.property_id
+        : existing.property_id;
+
+    if (nextPropertyId !== existing.property_id) {
+      const [propRows] = await conn.query(
+        "SELECT id FROM properties WHERE id = ? AND society_id = ? LIMIT 1",
+        [nextPropertyId, existing.society_id]
+      );
+      if (propRows.length === 0) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Selected property does not belong to this society",
+        });
+      }
+    }
+
+    const requestedScope = body.ownership_scope ? String(body.ownership_scope).trim() : null;
+    const nextFloorId =
+      requestedScope === "whole_property"
+        ? null
+        : body.floor_id !== undefined
+        ? body.floor_id === "" || body.floor_id === null
+          ? null
+          : parsePositiveInt(body.floor_id)
+        : existing.floor_id;
+
+    if (requestedScope === "floor" && !nextFloorId) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Please select a floor for floor-level ownership",
+      });
+    }
+
+    if (
+      nextFloorId !== null &&
+      (nextFloorId !== existing.floor_id || nextPropertyId !== existing.property_id)
+    ) {
+      const [floorRows] = await conn.query(
+        "SELECT id, status FROM property_floors WHERE id = ? AND society_id = ? AND property_id = ? LIMIT 1",
+        [nextFloorId, existing.society_id, nextPropertyId]
+      );
+      if (floorRows.length === 0) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Selected floor does not belong to this property",
+        });
+      }
+      if (floorRows[0].status !== "active") {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Only active floors are available for ownership assignments",
+        });
+      }
+    }
     const nextPct =
       body.ownership_percentage !== undefined && body.ownership_percentage !== ""
         ? Number(body.ownership_percentage)
@@ -741,12 +897,33 @@ export const updateOwnership = async (req, res) => {
 
     let warning = null;
     if (existing.status === "active") {
-      const [otherActive] = await conn.query(
-        `SELECT id, ownership_type, ownership_percentage
+      const [allOtherActive] = await conn.query(
+        `SELECT id, floor_id, ownership_type, ownership_percentage
          FROM property_owners
          WHERE society_id = ? AND property_id = ? AND status = 'active' AND id != ?
          FOR UPDATE`,
-        [existing.society_id, existing.property_id, id]
+        [existing.society_id, nextPropertyId, id]
+      );
+
+      if (nextFloorId === null && allOtherActive.some((o) => o.floor_id !== null)) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message:
+            "Cannot switch to whole-property ownership while active floor-level ownership records exist for this property",
+        });
+      }
+      if (nextFloorId !== null && allOtherActive.some((o) => o.floor_id === null)) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message:
+            "Cannot switch to floor-level ownership while active whole-property ownership exists for this property",
+        });
+      }
+
+      const otherActive = allOtherActive.filter((o) =>
+        nextFloorId === null ? o.floor_id === null : Number(o.floor_id) === nextFloorId
       );
 
       if (
@@ -779,6 +956,8 @@ export const updateOwnership = async (req, res) => {
 
     await conn.query(
       `UPDATE property_owners SET
+        property_id = ?,
+        floor_id = ?,
         ownership_type = ?,
         ownership_percentage = ?,
         start_date = ?,
@@ -792,6 +971,8 @@ export const updateOwnership = async (req, res) => {
         document_uploaded_by = ?
        WHERE id = ?`,
       [
+        nextPropertyId,
+        nextFloorId,
         nextType,
         nextPct,
         nextStartDate,

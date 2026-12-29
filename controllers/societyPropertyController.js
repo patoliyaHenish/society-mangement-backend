@@ -91,38 +91,106 @@ const getStructureHierarchy = async (societyId, structureId) => {
   return hierarchy;
 };
 
-const getPropertyFloors = async (conn, societyId, propertyId) => {
+const getPropertyFloors = async (conn, societyId, propertyId, activeOnly = false) => {
   const [rows] = await conn.query(
-    `SELECT id, society_id, property_id, floor_name, display_order, created_at, updated_at
+    `SELECT id, society_id, property_id, floor_name, floor_number, display_order, status, created_at, updated_at
      FROM property_floors
-     WHERE society_id = ? AND property_id = ?
-     ORDER BY display_order ASC, id ASC`,
+     WHERE society_id = ? AND property_id = ? ${activeOnly ? "AND status = 'active'" : ""}
+     ORDER BY COALESCE(floor_number, display_order) ASC, display_order ASC, id ASC`,
     [societyId, propertyId]
   );
   return rows;
 };
 
+export const getPropertyFloorsByPropertyId = async (req, res) => {
+  try {
+    const ctx = await resolveActiveSocietyContext(req);
+    if (ctx.error) {
+      return res.status(ctx.error.status).json({
+        success: false,
+        message: ctx.error.message,
+      });
+    }
+
+    const propertyId = parsePositiveInt(req.params.id);
+    if (!propertyId) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid property ID",
+      });
+    }
+
+    const [propRows] = ctx.isSuperAdmin && !ctx.societyId
+      ? await pool.query("SELECT id, society_id FROM properties WHERE id = ? LIMIT 1", [propertyId])
+      : await pool.query("SELECT id, society_id FROM properties WHERE id = ? AND society_id = ? LIMIT 1", [propertyId, ctx.societyId]);
+
+    if (propRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Property not found",
+      });
+    }
+
+    const activeOnly = String(req.query.active_only || "").toLowerCase() === "true";
+    const floors = await getPropertyFloors(pool, propRows[0].society_id, propertyId, activeOnly);
+
+    return res.json({
+      success: true,
+      data: floors,
+    });
+  } catch (error) {
+    console.error("Get property floors error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
 const syncPropertyFloors = async (conn, societyId, propertyId, floors = []) => {
   const normalized = [];
-  const seen = new Set();
+  const seenNames = new Set();
+  const seenNumbers = new Set();
 
   for (let i = 0; i < floors.length; i += 1) {
     const item = floors[i] || {};
     const floorName = String(item.floor_name || "").trim();
     if (!floorName) continue;
     const key = floorName.toLowerCase();
-    if (seen.has(key)) {
+    if (seenNames.has(key)) {
       const err = new Error("Duplicate floor names are not allowed within the same property");
       err.statusCode = 400;
       throw err;
     }
-    seen.add(key);
+    seenNames.add(key);
+
+    const hasFloorNumber =
+      item.floor_number !== null && item.floor_number !== undefined && item.floor_number !== "";
+    const floorNumber = hasFloorNumber ? Number(item.floor_number) : null;
+    if (hasFloorNumber) {
+      if (!Number.isInteger(floorNumber)) {
+        const err = new Error("Floor number must be an integer");
+        err.statusCode = 400;
+        throw err;
+      }
+      if (seenNumbers.has(floorNumber)) {
+        const err = new Error("Duplicate floor numbers are not allowed within the same property");
+        err.statusCode = 400;
+        throw err;
+      }
+      seenNumbers.add(floorNumber);
+    }
+
+    const status = item.status === "inactive" ? "inactive" : "active";
+
     normalized.push({
       id: parsePositiveInt(item.id),
       floor_name: floorName,
+      floor_number: floorNumber,
       display_order: Number.isInteger(Number(item.display_order))
         ? Number(item.display_order)
         : i,
+      status,
     });
   }
 
@@ -152,15 +220,15 @@ const syncPropertyFloors = async (conn, societyId, propertyId, floors = []) => {
     if (floor.id && existingIds.has(floor.id)) {
       await conn.query(
         `UPDATE property_floors
-         SET floor_name = ?, display_order = ?
+         SET floor_name = ?, floor_number = ?, display_order = ?, status = ?
          WHERE id = ? AND society_id = ? AND property_id = ?`,
-        [floor.floor_name, floor.display_order, floor.id, societyId, propertyId]
+        [floor.floor_name, floor.floor_number, floor.display_order, floor.status, floor.id, societyId, propertyId]
       );
     } else {
       await conn.query(
-        `INSERT INTO property_floors (society_id, property_id, floor_name, display_order)
-         VALUES (?, ?, ?, ?)`,
-        [societyId, propertyId, floor.floor_name, floor.display_order]
+        `INSERT INTO property_floors (society_id, property_id, floor_name, floor_number, display_order, status)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [societyId, propertyId, floor.floor_name, floor.floor_number, floor.display_order, floor.status]
       );
     }
   }

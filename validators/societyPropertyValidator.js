@@ -65,6 +65,17 @@ const floorItemSchema = yup.object({
     .min(1, "Floor name is required")
     .max(100, "Floor name must not exceed 100 characters")
     .required("Floor name is required"),
+  floor_number: yup
+    .number()
+    .transform((value, originalValue) => {
+      if (originalValue === "" || originalValue === null || originalValue === undefined) {
+        return null;
+      }
+      return Number(originalValue);
+    })
+    .nullable()
+    .integer("Floor number must be an integer")
+    .default(null),
   display_order: yup
     .number()
     .transform((value, originalValue) => {
@@ -76,6 +87,10 @@ const floorItemSchema = yup.object({
     .integer("Display order must be an integer")
     .min(0, "Display order must be 0 or greater")
     .default(0),
+  status: yup
+    .string()
+    .oneOf(["active", "inactive"], "Floor status must be active or inactive")
+    .default("active"),
 });
 
 const floorsArraySchema = yup
@@ -92,6 +107,22 @@ const floorsArraySchema = yup
         if (!key) continue;
         if (seen.has(key)) return false;
         seen.add(key);
+      }
+      return true;
+    }
+  )
+  .test(
+    "unique-floor-numbers",
+    "Duplicate floor numbers are not allowed within the same property",
+    (floors) => {
+      if (!Array.isArray(floors) || floors.length === 0) return true;
+      const seen = new Set();
+      for (const f of floors) {
+        if (f?.floor_number === null || f?.floor_number === undefined || f?.floor_number === "") continue;
+        const num = Number(f.floor_number);
+        if (!Number.isInteger(num)) continue;
+        if (seen.has(num)) return false;
+        seen.add(num);
       }
       return true;
     }

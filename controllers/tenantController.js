@@ -54,6 +54,8 @@ export const getTenants = async (req, res) => {
     const search = String(req.query.search || "").trim();
     const structureId = parsePositiveInt(req.query.structure_id);
     const propertyId = parsePositiveInt(req.query.property_id);
+    const floorId = parsePositiveInt(req.query.floor_id);
+    const occupancyScope = String(req.query.occupancy_scope || "").trim();
     const tenancyStatus = String(req.query.tenancy_status || "").trim();
     const tenantType = String(req.query.tenant_type || "").trim();
     const startDate = String(req.query.start_date || "").trim();
@@ -73,6 +75,15 @@ export const getTenants = async (req, res) => {
     if (propertyId) {
       conditions.push("pt.property_id = ?");
       params.push(propertyId);
+    }
+    if (floorId) {
+      conditions.push("pt.floor_id = ?");
+      params.push(floorId);
+    }
+    if (occupancyScope === "whole_property") {
+      conditions.push("pt.floor_id IS NULL");
+    } else if (occupancyScope === "floor") {
+      conditions.push("pt.floor_id IS NOT NULL");
     }
     if (tenancyStatus) {
       conditions.push("pt.tenancy_status = ?");
@@ -111,18 +122,23 @@ export const getTenants = async (req, res) => {
     const [rows] = await pool.query(
       `SELECT
         pt.*,
+        pf.floor_name,
+        pf.floor_number,
+        pf.status AS floor_status,
+        CASE WHEN pt.floor_id IS NULL THEN 'whole_property' ELSE 'floor' END AS occupancy_scope,
         p.property_number,
         p.property_type,
         p.society_id,
         p.structure_id,
         ss.name AS structure_name,
         s.name AS society_name,
-        r.name AS tenant_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS tenant_name,
         r.mobile AS tenant_mobile,
         r.email AS tenant_email,
         r.resident_code
        FROM property_tenants pt
        INNER JOIN properties p ON pt.property_id = p.id
+       LEFT JOIN property_floors pf ON pt.floor_id = pf.id
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
        INNER JOIN residents r ON pt.resident_id = r.id
@@ -169,18 +185,23 @@ export const getTenantById = async (req, res) => {
     const [rows] = await pool.query(
       `SELECT
         pt.*,
+        pf.floor_name,
+        pf.floor_number,
+        pf.status AS floor_status,
+        CASE WHEN pt.floor_id IS NULL THEN 'whole_property' ELSE 'floor' END AS occupancy_scope,
         p.property_number,
         p.property_type,
         p.society_id,
         p.structure_id,
         ss.name AS structure_name,
         s.name AS society_name,
-        r.name AS tenant_name,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS tenant_name,
         r.mobile AS tenant_mobile,
         r.email AS tenant_email,
         r.resident_code
        FROM property_tenants pt
        INNER JOIN properties p ON pt.property_id = p.id
+       LEFT JOIN property_floors pf ON pt.floor_id = pf.id
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
        INNER JOIN residents r ON pt.resident_id = r.id
@@ -197,13 +218,17 @@ export const getTenantById = async (req, res) => {
     const [history] = await pool.query(
       `SELECT
         pt.*,
-        r.name AS tenant_name,
+        pf.floor_name,
+        pf.floor_number,
+        CASE WHEN pt.floor_id IS NULL THEN 'whole_property' ELSE 'floor' END AS occupancy_scope,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS tenant_name,
         r.mobile AS tenant_mobile,
         r.resident_code
        FROM property_tenants pt
+       LEFT JOIN property_floors pf ON pt.floor_id = pf.id
        INNER JOIN residents r ON pt.resident_id = r.id
        WHERE pt.property_id = ?
-       ORDER BY pt.agreement_start_date DESC, pt.id DESC`,
+       ORDER BY pt.start_date DESC, pt.id DESC`,
       [record.property_id]
     );
 

@@ -253,6 +253,16 @@ export const getResidents = async (req, res) => {
       params.push(societyId);
     }
 
+    if (req.query.society_name && String(req.query.society_name).trim()) {
+      conditions.push("t.society_name LIKE ?");
+      params.push(`%${String(req.query.society_name).trim()}%`);
+    }
+
+    if (req.query.society_code && String(req.query.society_code).trim()) {
+      conditions.push("t.society_code LIKE ?");
+      params.push(`%${String(req.query.society_code).trim()}%`);
+    }
+
     if (req.query.status && String(req.query.status).trim()) {
       conditions.push("t.status = ?");
       params.push(String(req.query.status).trim());
@@ -426,16 +436,18 @@ export const getResidentById = async (req, res) => {
     const [rows] =
       isSuperAdmin && !societyId
         ? await pool.query(
-            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+            `SELECT r.*, s.name AS society_name, s.society_code, su.name AS status_updated_by_name, du.name AS deleted_by_name
              FROM residents r
+             LEFT JOIN societies s ON r.society_id = s.id
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
              WHERE r.id = ? LIMIT 1`,
             [residentId]
           )
         : await pool.query(
-            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+            `SELECT r.*, s.name AS society_name, s.society_code, su.name AS status_updated_by_name, du.name AS deleted_by_name
              FROM residents r
+             LEFT JOIN societies s ON r.society_id = s.id
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
              WHERE r.id = ? AND r.society_id = ? LIMIT 1`,
@@ -1073,6 +1085,7 @@ export const assignPropertyOwner = async (req, res) => {
 };
 
 export const assignPropertyTenant = async (req, res) => {
+  const conn = await pool.getConnection();
   try {
     const ctx = await resolveActiveSocietyContext(req);
     if (ctx.error) {
@@ -1085,6 +1098,8 @@ export const assignPropertyTenant = async (req, res) => {
     const { societyId } = ctx;
     const {
       property_id,
+      floor_id = null,
+      occupancy_scope = null,
       resident_id,
       start_date,
       agreement_file = null,
@@ -1094,6 +1109,9 @@ export const assignPropertyTenant = async (req, res) => {
 
     const propId = parsePositiveInt(property_id);
     const resId = parsePositiveInt(resident_id);
+    const requestedScope = occupancy_scope ? String(occupancy_scope).trim() : null;
+    const parsedFloorId = requestedScope === "whole_property" ? null : parsePositiveInt(floor_id);
+
     if (!societyId || !propId || !resId || !start_date) {
       return res.status(400).json({
         success: false,
@@ -1102,25 +1120,82 @@ export const assignPropertyTenant = async (req, res) => {
       });
     }
 
-    const [activeTenants] = await pool.query(
-      `SELECT id FROM property_tenants
-       WHERE society_id = ? AND property_id = ? AND status = 'active' LIMIT 1`,
-      [societyId, propId]
-    );
-    if (activeTenants.length > 0) {
-      return res.status(409).json({
+    if (requestedScope === "floor" && !parsedFloorId) {
+      return res.status(400).json({
         success: false,
-        message: "This property already has an active tenancy",
+        message: "Please select a floor for floor-level tenancy",
       });
     }
 
-    const [result] = await pool.query(
+    await conn.beginTransaction();
+
+    if (parsedFloorId) {
+      const [floorRows] = await conn.query(
+        "SELECT id, status, floor_name FROM property_floors WHERE id = ? AND society_id = ? AND property_id = ? LIMIT 1",
+        [parsedFloorId, societyId, propId]
+      );
+      if (floorRows.length === 0) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Selected floor does not belong to the selected property",
+        });
+      }
+      if (floorRows[0].status !== "active") {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Only active floors are available for new tenancy assignments",
+        });
+      }
+    }
+
+    const [activeTenants] = await conn.query(
+      `SELECT id, floor_id
+       FROM property_tenants
+       WHERE society_id = ? AND property_id = ? AND status = 'active'
+       FOR UPDATE`,
+      [societyId, propId]
+    );
+
+    if (parsedFloorId === null) {
+      // Whole property tenancy: reject if whole property OR any floor is occupied
+      if (activeTenants.length > 0) {
+        await conn.rollback();
+        const hasFloorOccupancy = activeTenants.some((t) => t.floor_id !== null);
+        return res.status(409).json({
+          success: false,
+          message: hasFloorOccupancy
+            ? "Cannot assign whole-property tenancy because one or more floors are already occupied"
+            : "This property already has an active tenancy",
+        });
+      }
+    } else {
+      // Floor-level tenancy: reject if whole property OR the same floor is occupied
+      if (activeTenants.some((t) => t.floor_id === null)) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message: "Whole property is already occupied by an active tenant",
+        });
+      }
+      if (activeTenants.some((t) => Number(t.floor_id) === parsedFloorId)) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message: "This floor is already occupied by an active tenant",
+        });
+      }
+    }
+
+    const [result] = await conn.query(
       `INSERT INTO property_tenants
-       (society_id, property_id, resident_id, start_date, agreement_file, security_deposit, monthly_rent, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
+       (society_id, property_id, floor_id, resident_id, start_date, agreement_file, security_deposit, monthly_rent, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
       [
         societyId,
         propId,
+        parsedFloorId,
         resId,
         start_date,
         agreement_file,
@@ -1128,6 +1203,8 @@ export const assignPropertyTenant = async (req, res) => {
         monthly_rent,
       ]
     );
+
+    await conn.commit();
 
     const [created] = await pool.query(
       "SELECT * FROM property_tenants WHERE id = ? LIMIT 1",
@@ -1140,11 +1217,14 @@ export const assignPropertyTenant = async (req, res) => {
       data: created[0],
     });
   } catch (error) {
+    await conn.rollback();
     console.error("Assign property tenant error:", error);
     return res.status(500).json({
       success: false,
       message: "Internal server error",
     });
+  } finally {
+    conn.release();
   }
 };
 
@@ -1354,18 +1434,6 @@ export const renewOrTerminateTenant = async (req, res) => {
     const current = rows[0];
     await conn.beginTransaction();
 
-    const [residentRows] = await conn.query(
-      "SELECT id FROM residents WHERE id = ? AND society_id = ? AND deleted_at IS NULL LIMIT 1",
-      [primaryOwnerId, societyId]
-    );
-    if (residentRows.length === 0) {
-      await conn.rollback();
-      return res.status(400).json({
-        success: false,
-        message: "Selected new owner does not belong to this society",
-      });
-    }
-
     await conn.query(
       "UPDATE property_tenants SET status = 'inactive', end_date = COALESCE(?, end_date, CURDATE()) WHERE id = ?",
       [move_out_date || new_start_date || null, tenantId]
@@ -1374,11 +1442,12 @@ export const renewOrTerminateTenant = async (req, res) => {
     if (action === "renew") {
       await conn.query(
         `INSERT INTO property_tenants
-         (society_id, property_id, resident_id, start_date, end_date, agreement_file, security_deposit, monthly_rent, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+         (society_id, property_id, floor_id, resident_id, start_date, end_date, agreement_file, security_deposit, monthly_rent, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
         [
           current.society_id,
           current.property_id,
+          current.floor_id ?? null,
           current.resident_id,
           new_start_date || new Date().toISOString().split("T")[0],
           new_end_date || null,
@@ -2307,6 +2376,16 @@ export const exportResidents = async (req, res) => {
     if (societyId) {
       conditions.push("t.society_id = ?");
       params.push(societyId);
+    }
+
+    if (req.query.society_name && String(req.query.society_name).trim()) {
+      conditions.push("t.society_name LIKE ?");
+      params.push(`%${String(req.query.society_name).trim()}%`);
+    }
+
+    if (req.query.society_code && String(req.query.society_code).trim()) {
+      conditions.push("t.society_code LIKE ?");
+      params.push(`%${String(req.query.society_code).trim()}%`);
     }
 
     if (req.query.status && String(req.query.status).trim()) {

@@ -2,6 +2,7 @@ import express from "express";
 import {
   createSocietyProperty,
   deleteSocietyProperty,
+  getPropertyFloorsByPropertyId,
   getSocietyPropertyOptions,
   restoreSocietyProperty,
   getSocietyProperties,
@@ -27,6 +28,12 @@ router.get(
   "/",
   authorizePermission("society_property.view"),
   getSocietyProperties
+);
+
+router.get(
+  "/:id/floors",
+  authorizePermission("society_property.view"),
+  getPropertyFloorsByPropertyId
 );
 
 router.get(

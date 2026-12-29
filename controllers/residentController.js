@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import pool from "../config/db.js";
+import { RESIDENT_STATUSES, recordStatusHistory, logAudit } from "../utils/statusHistory.js";
 
 const parsePositiveInt = (value) => {
   const parsed = Number(value);
@@ -113,7 +114,6 @@ export const getResidents = async (req, res) => {
         p.property_number,
         p.property_type,
         p.structure_id,
-        p.occupancy_status,
         IF(po.ownership_type = 'primary', 'primary_owner', 'co_owner') AS resident_type,
         po.ownership_type,
         po.ownership_percentage,
@@ -153,7 +153,6 @@ export const getResidents = async (req, res) => {
         p.property_number,
         p.property_type,
         p.structure_id,
-        p.occupancy_status,
         'tenant' AS resident_type,
         NULL AS ownership_type,
         NULL AS ownership_percentage,
@@ -193,7 +192,6 @@ export const getResidents = async (req, res) => {
         p.property_number,
         p.property_type,
         p.structure_id,
-        p.occupancy_status,
         'family_member' AS resident_type,
         NULL AS ownership_type,
         NULL AS ownership_percentage,
@@ -233,7 +231,6 @@ export const getResidents = async (req, res) => {
         NULL AS property_number,
         NULL AS property_type,
         NULL AS structure_id,
-        NULL AS occupancy_status,
         NULL AS resident_type,
         NULL AS ownership_type,
         NULL AS ownership_percentage,
@@ -804,9 +801,19 @@ export const updateResident = async (req, res) => {
             ? (String(req.body.name || "").trim().split(/\s+/).slice(1).join(" ") || null)
             : existing.last_name);
 
+    const nextStatus =
+      req.body.status !== undefined &&
+      RESIDENT_STATUSES.includes(String(req.body.status).trim())
+        ? String(req.body.status).trim()
+        : existing.status;
+    const statusChanged = nextStatus !== existing.status;
+    const statusUpdatedBy = req.user?.userId ?? req.user?.id ?? null;
+
     await pool.query(
       `UPDATE residents
-       SET first_name = ?, last_name = ?, mobile = ?, wp_number = ?, email = ?, move_in_date = ?, notes = ?
+       SET first_name = ?, last_name = ?, mobile = ?, wp_number = ?, email = ?, move_in_date = ?, notes = ?,
+           status = ?, status_updated_at = ${statusChanged ? "CURRENT_TIMESTAMP" : "status_updated_at"},
+           status_updated_by = ${statusChanged ? "?" : "status_updated_by"}
        WHERE id = ? AND society_id = ?`,
       [
         nextFirstName,
@@ -820,10 +827,25 @@ export const updateResident = async (req, res) => {
         nextEmail,
         nextMoveIn,
         nextNotes,
+        nextStatus,
+        ...(statusChanged ? [statusUpdatedBy] : []),
         residentId,
         existing.society_id,
       ]
     );
+
+    if (statusChanged) {
+      await recordStatusHistory(pool, {
+        societyId: existing.society_id,
+        entityType: "resident",
+        entityId: residentId,
+        oldStatus: existing.status,
+        newStatus: nextStatus,
+        reason: req.body.status_reason ? String(req.body.status_reason).trim() : null,
+        effectiveDate: req.body.effective_date ? String(req.body.effective_date).trim() : null,
+        changedBy: statusUpdatedBy,
+      });
+    }
 
     const [updated] = await pool.query(
       "SELECT * FROM residents WHERE id = ? LIMIT 1",
@@ -922,6 +944,17 @@ export const updateResidentStatus = async (req, res) => {
         residentId,
       ]
     );
+
+    await recordStatusHistory(pool, {
+      societyId,
+      entityType: "resident",
+      entityId: residentId,
+      oldStatus: existingRows[0]?.status || null,
+      newStatus: status,
+      reason: statusReason,
+      effectiveDate,
+      changedBy: statusUpdatedBy,
+    });
 
     const [updated] = await pool.query(
       "SELECT * FROM residents WHERE id = ? LIMIT 1",
@@ -1208,6 +1241,18 @@ export const transferPropertyOwnership = async (req, res) => {
 
     await conn.beginTransaction();
 
+    const [residentRows] = await conn.query(
+      "SELECT id FROM residents WHERE id = ? AND society_id = ? AND deleted_at IS NULL LIMIT 1",
+      [primaryOwnerId, societyId]
+    );
+    if (residentRows.length === 0) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Selected new owner does not belong to this society",
+      });
+    }
+
     await conn.query(
       `UPDATE property_owners
        SET status = 'inactive', end_date = ?
@@ -1308,6 +1353,18 @@ export const renewOrTerminateTenant = async (req, res) => {
 
     const current = rows[0];
     await conn.beginTransaction();
+
+    const [residentRows] = await conn.query(
+      "SELECT id FROM residents WHERE id = ? AND society_id = ? AND deleted_at IS NULL LIMIT 1",
+      [primaryOwnerId, societyId]
+    );
+    if (residentRows.length === 0) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Selected new owner does not belong to this society",
+      });
+    }
 
     await conn.query(
       "UPDATE property_tenants SET status = 'inactive', end_date = COALESCE(?, end_date, CURDATE()) WHERE id = ?",
@@ -1425,6 +1482,14 @@ export const deleteResident = async (req, res) => {
         [deletedBy, residentId]
       );
     }
+
+    await logAudit(pool, {
+      societyId,
+      entityType: "resident",
+      entityId: residentId,
+      action: permanent ? "permanent_delete" : "soft_delete",
+      changedBy: deletedBy,
+    });
 
     return res.json({
       success: true,
@@ -1629,7 +1694,7 @@ export const getResidentActivity = async (req, res) => {
 
     const [rows] = await pool.query(
       `SELECT ral.*, u.name AS performed_by_name
-       FROM resident_activity_logs ral
+       FROM audit_logs ral
        LEFT JOIN users u ON ral.performed_by = u.id
        WHERE ral.resident_id = ?
        ORDER BY ral.created_at DESC, ral.id DESC
@@ -1660,7 +1725,7 @@ const logResidentActivity = async ({
 }) => {
   try {
     await pool.query(
-      `INSERT INTO resident_activity_logs
+      `INSERT INTO audit_logs
         (society_id, resident_id, action, entity_type, entity_id, description, old_values, new_values, performed_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -1753,7 +1818,7 @@ export const updatePropertyOwnership = async (req, res) => {
     const id = parsePositiveInt(req.params.id);
     if (!id) return res.status(400).json({ success: false, message: "Invalid ownership ID" });
 
-    const { ownership_type, ownership_percentage, start_date, notes } = req.body;
+    const { ownership_type, ownership_percentage, start_date, notes } = req.body || {};
     const [existing] = await pool.query("SELECT * FROM property_owners WHERE id = ? LIMIT 1", [id]);
     if (existing.length === 0) return res.status(404).json({ success: false, message: "Ownership record not found" });
     if (ctx.societyId && existing[0].society_id !== ctx.societyId) {
@@ -2088,7 +2153,6 @@ export const exportResidents = async (req, res) => {
         p.property_type,
         p.structure_id,
         ss.name AS structure_name,
-        p.occupancy_status,
         p.property_status,
         IF(po.ownership_type = 'primary', 'primary_owner', 'co_owner') AS resident_type,
         po.ownership_type,
@@ -2132,7 +2196,6 @@ export const exportResidents = async (req, res) => {
         p.property_type,
         p.structure_id,
         ss.name AS structure_name,
-        p.occupancy_status,
         p.property_status,
         'tenant' AS resident_type,
         NULL AS ownership_type,
@@ -2176,7 +2239,6 @@ export const exportResidents = async (req, res) => {
         p.property_type,
         p.structure_id,
         ss.name AS structure_name,
-        p.occupancy_status,
         p.property_status,
         'family_member' AS resident_type,
         NULL AS ownership_type,
@@ -2221,7 +2283,6 @@ export const exportResidents = async (req, res) => {
         NULL AS property_type,
         NULL AS structure_id,
         NULL AS structure_name,
-        NULL AS occupancy_status,
         NULL AS property_status,
         NULL AS resident_type,
         NULL AS ownership_type,
@@ -2347,7 +2408,6 @@ export const exportResidents = async (req, res) => {
       { header: "Property Number", key: "property_number", width: 16 },
       { header: "Property Type", key: "property_type", width: 15 },
       { header: "Structure Name", key: "structure_name", width: 18 },
-      { header: "Occupancy Status", key: "occupancy_status", width: 16 },
       { header: "Property Status", key: "property_status", width: 15 },
       { header: "Resident Type", key: "resident_type", width: 16 },
       { header: "Ownership Percentage", key: "ownership_percentage", width: 20 },
@@ -2386,7 +2446,6 @@ export const exportResidents = async (req, res) => {
         property_number: r.property_number || "",
         property_type: formatReadableLabel(r.property_type),
         structure_name: r.structure_name || "",
-        occupancy_status: formatReadableLabel(r.occupancy_status),
         property_status: formatReadableLabel(r.property_status),
         resident_type: RESIDENT_TYPE_LABELS[r.resident_type] || "",
         ownership_percentage: ownershipPct,
@@ -2484,7 +2543,7 @@ export const importResidents = async (req, res) => {
       importedCount++;
 
       await conn.query(
-        `INSERT INTO resident_activity_logs (society_id, resident_id, action, entity_type, entity_id, description, new_values, performed_by)
+        `INSERT INTO audit_logs (society_id, resident_id, action, entity_type, entity_id, description, new_values, performed_by)
          VALUES (?, ?, 'resident_imported', 'resident', ?, 'Resident imported via bulk import', ?, ?)`,
         [societyId, result.insertId, result.insertId, JSON.stringify({ name, mobile, status }), req.user?.userId ?? req.user?.id ?? null]
       );
@@ -2583,9 +2642,46 @@ export const restoreResident = async (req, res) => {
     if (result.affectedRows === 0) {
       return res.status(404).json({ success: false, message: "Deleted resident not found" });
     }
+    await logAudit(pool, {
+      societyId,
+      entityType: "resident",
+      entityId: residentId,
+      action: "restore",
+      newStatus: "active",
+      changedBy: req.user?.userId ?? req.user?.id ?? null,
+    });
+
     return res.json({ success: true, message: "Resident restored successfully" });
   } catch (error) {
     console.error("Restore resident error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const getResidentOptions = async (req, res) => {
+  try {
+    const societyId = parsePositiveInt(req.query.society_id);
+    const conditions = ["r.deleted_at IS NULL"];
+    const params = [];
+
+    if (societyId) {
+      conditions.push("r.society_id = ?");
+      params.push(societyId);
+    }
+
+    const [rows] = await pool.query(
+      `SELECT r.id, r.society_id, r.resident_code, r.first_name, r.last_name,
+              TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
+              r.mobile, r.status
+       FROM residents r
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY name ASC`,
+      params
+    );
+
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Get resident options error:", error);
     return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };

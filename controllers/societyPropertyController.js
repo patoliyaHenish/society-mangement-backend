@@ -1,4 +1,5 @@
 import pool from "../config/db.js";
+import { recordStatusHistory, logAudit } from "../utils/statusHistory.js";
 
 const parsePositiveInt = (value) => {
   const parsed = Number(value);
@@ -289,14 +290,6 @@ export const getSocietyProperties = async (req, res) => {
       params.push(structureId);
     }
 
-    if (
-      req.query.occupancy_status &&
-      String(req.query.occupancy_status).trim()
-    ) {
-      conditions.push("p.occupancy_status = ?");
-      params.push(String(req.query.occupancy_status).trim());
-    }
-
     if (req.query.property_status && String(req.query.property_status).trim()) {
       conditions.push("p.property_status = ?");
       params.push(String(req.query.property_status).trim());
@@ -315,16 +308,6 @@ export const getSocietyProperties = async (req, res) => {
       conditions.push("DATE(p.status_updated_at) = ?");
       params.push(String(req.query.status_updated_at).trim());
     }
-    if (req.query.occupancy_updated_at && String(req.query.occupancy_updated_at).trim()) {
-      conditions.push("DATE(p.occupancy_updated_at) = ?");
-      params.push(String(req.query.occupancy_updated_at).trim());
-    }
-    if (req.query.occupancy_updated_by && String(req.query.occupancy_updated_by).trim()) {
-      conditions.push(
-        "EXISTS (SELECT 1 FROM users ou WHERE ou.id = p.occupancy_updated_by AND ou.name LIKE ?)"
-      );
-      params.push(`%${String(req.query.occupancy_updated_by).trim()}%`);
-    }
 
     const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
 
@@ -332,7 +315,6 @@ export const getSocietyProperties = async (req, res) => {
       property_number: "p.property_number",
       property_type: "p.property_type",
       area: "p.area",
-      occupancy_status: "p.occupancy_status",
       property_status: "p.property_status",
       created_at: "p.created_at",
       updated_at: "p.updated_at",
@@ -357,16 +339,14 @@ export const getSocietyProperties = async (req, res) => {
       `SELECT p.id, p.society_id, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
               p.structure_id, st.name AS structure_name, st.structure_type,
               p.property_number, p.property_type, p.bhk_type, p.area, p.area_unit,
-              p.occupancy_status, p.property_status, p.hold_reason, p.hold_at,
+              p.property_status, p.hold_reason, p.hold_at,
               p.notes, p.status_updated_at, p.status_updated_by, su.name AS status_updated_by_name,
-              p.occupancy_updated_at, p.occupancy_updated_by, ou.name AS occupancy_updated_by_name,
               p.deleted_at, p.deleted_by, du.name AS deleted_by_name,
               p.created_at, p.updated_at
        FROM properties p
        LEFT JOIN societies soc ON p.society_id = soc.id
        LEFT JOIN society_structures st ON p.structure_id = st.id
        LEFT JOIN users su ON p.status_updated_by = su.id
-       LEFT JOIN users ou ON p.occupancy_updated_by = ou.id
        LEFT JOIN users du ON p.deleted_by = du.id
        WHERE ${whereClause}
        ORDER BY ${sortCol} ${sortDir}
@@ -440,12 +420,11 @@ export const getSocietyPropertyById = async (req, res) => {
         ? await pool.query(
             `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
                     st.name AS structure_name, st.structure_type,
-                    su.name AS status_updated_by_name, ou.name AS occupancy_updated_by_name
+                    su.name AS status_updated_by_name
              FROM properties p
              LEFT JOIN societies soc ON p.society_id = soc.id
              LEFT JOIN society_structures st ON p.structure_id = st.id
              LEFT JOIN users su ON p.status_updated_by = su.id
-             LEFT JOIN users ou ON p.occupancy_updated_by = ou.id
              WHERE p.id = ?
              LIMIT 1`,
             [propertyId]
@@ -453,12 +432,11 @@ export const getSocietyPropertyById = async (req, res) => {
         : await pool.query(
             `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
                     st.name AS structure_name, st.structure_type,
-                    su.name AS status_updated_by_name, ou.name AS occupancy_updated_by_name
+                    su.name AS status_updated_by_name
              FROM properties p
              LEFT JOIN societies soc ON p.society_id = soc.id
              LEFT JOIN society_structures st ON p.structure_id = st.id
              LEFT JOIN users su ON p.status_updated_by = su.id
-             LEFT JOIN users ou ON p.occupancy_updated_by = ou.id
              WHERE p.id = ? AND p.society_id = ?
              LIMIT 1`,
             [propertyId, societyId]
@@ -521,7 +499,6 @@ export const createSocietyProperty = async (req, res) => {
       bhk_type = null,
       area = null,
       area_unit = "sq_ft",
-      occupancy_status = "vacant",
       property_status = "active",
       hold_reason = null,
       notes = null,
@@ -573,8 +550,8 @@ export const createSocietyProperty = async (req, res) => {
 
       const [result] = await conn.query(
         `INSERT INTO properties
-         (society_id, structure_id, property_number, property_type, bhk_type, area, area_unit, occupancy_status, property_status, hold_reason, hold_at, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${isHold ? "NOW()" : "NULL"}, ?)`,
+         (society_id, structure_id, property_number, property_type, bhk_type, area, area_unit, property_status, hold_reason, hold_at, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${isHold ? "NOW()" : "NULL"}, ?)`,
         [
           societyId,
           finalStructureId,
@@ -583,7 +560,6 @@ export const createSocietyProperty = async (req, res) => {
           finalBhkType,
           area,
           area_unit,
-          occupancy_status,
           property_status,
           finalHoldReason,
           notes ? notes.trim() : null,
@@ -707,10 +683,6 @@ export const updateSocietyProperty = async (req, res) => {
       req.body.area_unit !== undefined
         ? req.body.area_unit
         : existing.area_unit;
-    const nextOccupancy =
-      req.body.occupancy_status !== undefined
-        ? req.body.occupancy_status
-        : existing.occupancy_status;
     const nextStatus =
       req.body.property_status !== undefined
         ? req.body.property_status
@@ -779,7 +751,7 @@ export const updateSocietyProperty = async (req, res) => {
       await conn.query(
         `UPDATE properties
          SET society_id = ?, structure_id = ?, property_number = ?, property_type = ?,
-             bhk_type = ?, area = ?, area_unit = ?, occupancy_status = ?,
+             bhk_type = ?, area = ?, area_unit = ?,
              property_status = ?, ${holdReasonSql} ${holdAtSql}, notes = ?
          WHERE id = ?`,
         [
@@ -790,7 +762,6 @@ export const updateSocietyProperty = async (req, res) => {
           nextBhkType,
           nextArea,
           nextAreaUnit,
-          nextOccupancy,
           nextStatus,
           finalHoldReason,
           nextNotes,
@@ -921,6 +892,17 @@ export const updateSocietyPropertyStatus = async (req, res) => {
       [propertyId]
     );
 
+    await recordStatusHistory(pool, {
+      societyId,
+      entityType: "property",
+      entityId: propertyId,
+      oldStatus: existingRows[0]?.property_status || null,
+      newStatus: property_status,
+      reason: isHold ? hold_reason?.trim() || null : req.body.reason || null,
+      effectiveDate: req.body.effective_date || null,
+      changedBy: req.user?.userId ?? req.user?.id ?? null,
+    });
+
     return res.json({
       success: true,
       message: "Property status updated successfully",
@@ -934,74 +916,6 @@ export const updateSocietyPropertyStatus = async (req, res) => {
     });
   }
 };
-
-export const updateSocietyPropertyOccupancy = async (req, res) => {
-  try {
-    const ctx = await resolveActiveSocietyContext(req);
-    if (ctx.error) {
-      return res.status(ctx.error.status).json({
-        success: false,
-        message: ctx.error.message,
-      });
-    }
-
-    const propertyId = parsePositiveInt(req.params.id);
-    if (!propertyId) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid property ID",
-      });
-    }
-
-    const { societyId, isSuperAdmin } = ctx;
-    const [existingRows] =
-      isSuperAdmin && !societyId
-        ? await pool.query("SELECT id FROM properties WHERE id = ? LIMIT 1", [
-            propertyId,
-          ])
-        : await pool.query(
-            "SELECT id FROM properties WHERE id = ? AND society_id = ? LIMIT 1",
-            [propertyId, societyId]
-          );
-
-    if (existingRows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "Property not found",
-      });
-    }
-
-    const { occupancy_status } = req.body;
-    await pool.query(
-      "UPDATE properties SET occupancy_status = ?, occupancy_updated_at = CURRENT_TIMESTAMP, occupancy_updated_by = ? WHERE id = ?",
-      [occupancy_status, req.user?.userId ?? req.user?.id ?? null, propertyId]
-    );
-
-    const [updatedRows] = await pool.query(
-      `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
-              st.name AS structure_name, st.structure_type
-       FROM properties p
-       LEFT JOIN societies soc ON p.society_id = soc.id
-       LEFT JOIN society_structures st ON p.structure_id = st.id
-       WHERE p.id = ?
-       LIMIT 1`,
-      [propertyId]
-    );
-
-    return res.json({
-      success: true,
-      message: "Property occupancy updated successfully",
-      data: updatedRows[0],
-    });
-  } catch (error) {
-    console.error("Update society property occupancy error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
-  }
-};
-
 
 export const deleteSocietyProperty = async (req, res) => {
   try {
@@ -1066,6 +980,14 @@ export const deleteSocietyProperty = async (req, res) => {
       );
     }
 
+    await logAudit(pool, {
+      societyId,
+      entityType: "property",
+      entityId: propertyId,
+      action: permanent ? "permanent_delete" : "soft_delete",
+      changedBy: deletedBy,
+    });
+
     return res.json({
       success: true,
       message: permanent
@@ -1105,9 +1027,51 @@ export const restoreSocietyProperty = async (req, res) => {
     if (result.affectedRows === 0) {
       return res.status(404).json({ success: false, message: "Deleted property not found" });
     }
+    await logAudit(pool, {
+      societyId,
+      entityType: "property",
+      entityId: propertyId,
+      action: "restore",
+      newStatus: "active",
+      changedBy: req.user?.userId ?? req.user?.id ?? null,
+    });
+
     return res.json({ success: true, message: "Property restored successfully" });
   } catch (error) {
     console.error("Restore society property error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+export const getSocietyPropertyOptions = async (req, res) => {
+  try {
+    const societyId = parsePositiveInt(req.query.society_id);
+    const structureId = parsePositiveInt(req.query.structure_id);
+    const conditions = ["p.deleted_at IS NULL"];
+    const params = [];
+
+    if (societyId) {
+      conditions.push("p.society_id = ?");
+      params.push(societyId);
+    }
+    if (structureId) {
+      conditions.push("p.structure_id = ?");
+      params.push(structureId);
+    }
+
+    const [rows] = await pool.query(
+      `SELECT p.id, p.society_id, p.structure_id, st.name AS structure_name,
+              p.property_number, p.property_type, p.bhk_type, p.property_status
+       FROM properties p
+       LEFT JOIN society_structures st ON p.structure_id = st.id
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY p.property_number ASC`,
+      params
+    );
+
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Get society property options error:", error);
     return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };

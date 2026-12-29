@@ -546,3 +546,67 @@ ALTER TABLE residents
   ADD COLUMN IF NOT EXISTS effective_date DATE NULL DEFAULT NULL,
   ADD COLUMN IF NOT EXISTS status_notes TEXT NULL DEFAULT NULL,
   ADD COLUMN IF NOT EXISTS status_updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+-- Status-Based Business Rules Migration
+-- 1. Ensure societies.status supports pending, active, suspended, inactive
+ALTER TABLE societies
+  MODIFY COLUMN status ENUM('pending', 'active', 'suspended', 'inactive') NOT NULL DEFAULT 'pending';
+
+-- 2. Ensure residents.status supports active, inactive, moved_out, suspended
+ALTER TABLE residents
+  MODIFY COLUMN status ENUM('active', 'inactive', 'moved_out', 'suspended') NOT NULL DEFAULT 'active';
+
+-- 3. Replace status_history with common audit_logs table (renamed from resident_activity_logs)
+RENAME TABLE resident_activity_logs TO audit_logs;
+
+ALTER TABLE audit_logs
+  MODIFY COLUMN society_id INT NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS entity_type VARCHAR(50) NULL DEFAULT 'resident',
+  ADD COLUMN IF NOT EXISTS entity_id BIGINT UNSIGNED NULL,
+  ADD COLUMN IF NOT EXISTS old_status VARCHAR(50) NULL,
+  ADD COLUMN IF NOT EXISTS new_status VARCHAR(50) NULL,
+  ADD COLUMN IF NOT EXISTS reason VARCHAR(500) NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS effective_date DATE NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS changed_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+-- 4. Drop unused occupancy columns from properties
+ALTER TABLE properties
+  DROP COLUMN occupancy_status,
+  DROP COLUMN occupancy_updated_at,
+  DROP COLUMN occupancy_updated_by;
+
+
+-- 5. Ownership module improvements: document fields
+ALTER TABLE property_owners
+  ADD COLUMN IF NOT EXISTS document_number VARCHAR(100) NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS registration_date DATE NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS document_url VARCHAR(500) NULL DEFAULT NULL;
+
+-- 6. Ownership status history table
+CREATE TABLE IF NOT EXISTS ownership_status_history (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ownership_id BIGINT UNSIGNED NOT NULL,
+  previous_status ENUM('active', 'ended', 'inactive') NULL,
+  new_status ENUM('active', 'ended', 'inactive') NOT NULL,
+  effective_date DATE NOT NULL,
+  reason VARCHAR(255) NOT NULL,
+  notes TEXT NULL,
+  changed_by BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_osh_ownership_id (ownership_id),
+  INDEX idx_osh_effective_date (effective_date),
+  CONSTRAINT fk_osh_ownership
+    FOREIGN KEY (ownership_id)
+    REFERENCES property_owners(id)
+    ON DELETE CASCADE,
+  CONSTRAINT fk_osh_changed_by
+    FOREIGN KEY (changed_by)
+    REFERENCES users(id)
+    ON DELETE SET NULL
+);
+
+-- 7. Ownership document metadata columns
+ALTER TABLE property_owners
+  ADD COLUMN IF NOT EXISTS document_name VARCHAR(255) NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS document_size BIGINT UNSIGNED NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS document_uploaded_by BIGINT UNSIGNED NULL DEFAULT NULL;

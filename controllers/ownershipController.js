@@ -1,4 +1,6 @@
 import pool from "../config/db.js";
+import { logAudit } from "../utils/statusHistory.js";
+import { deleteFileFromS3, updateFileInS3, uploadFileToS3 } from "../utils/s3.js";
 import {
   assignPropertyOwner,
   endPropertyOwnership,
@@ -37,7 +39,7 @@ const resolveSocietyScope = async (req) => {
     return { error: { status: 403, message: "Forbidden: user is not associated with any society" } };
   }
 
-  return { societyId: societyId || null, isSuperAdmin };
+  return { societyId: societyId || null, isSuperAdmin, userId };
 };
 
 export const getOwnerships = async (req, res) => {
@@ -52,12 +54,20 @@ export const getOwnerships = async (req, res) => {
     const offset = (page - 1) * limit;
 
     const search = String(req.query.search || "").trim();
+    const ownerName = String(req.query.owner_name || "").trim();
+    const mobile = String(req.query.mobile || "").trim();
     const structureId = parsePositiveInt(req.query.structure_id);
     const propertyId = parsePositiveInt(req.query.property_id);
     const ownershipType = String(req.query.ownership_type || "").trim();
     const status = String(req.query.status || "").trim();
     const startDate = String(req.query.start_date || "").trim();
     const endDate = String(req.query.end_date || "").trim();
+    const sharePct = String(req.query.ownership_percentage || "").trim();
+    const documentNumber = String(req.query.document_number || "").trim();
+    const registrationDate = String(req.query.registration_date || "").trim();
+    const notes = String(req.query.notes || "").trim();
+    const createdAt = String(req.query.created_at || "").trim();
+    const updatedAt = String(req.query.updated_at || "").trim();
 
     const conditions = ["1=1"];
     const params = [];
@@ -83,17 +93,51 @@ export const getOwnerships = async (req, res) => {
       params.push(status);
     }
     if (startDate) {
-      conditions.push("po.start_date >= ?");
+      conditions.push("DATE(po.start_date) = ?");
       params.push(startDate);
     }
     if (endDate) {
-      conditions.push("(po.end_date IS NOT NULL AND po.end_date <= ?)");
+      conditions.push("DATE(po.end_date) = ?");
       params.push(endDate);
+    }
+    if (sharePct) {
+      conditions.push("po.ownership_percentage = ?");
+      params.push(Number(sharePct));
+    }
+    if (documentNumber) {
+      conditions.push("po.document_number LIKE ?");
+      params.push(`%${documentNumber}%`);
+    }
+    if (registrationDate) {
+      conditions.push("DATE(po.registration_date) = ?");
+      params.push(registrationDate);
+    }
+    if (notes) {
+      conditions.push("po.notes LIKE ?");
+      params.push(`%${notes}%`);
+    }
+    if (createdAt) {
+      conditions.push("DATE(po.created_at) = ?");
+      params.push(createdAt);
+    }
+    if (updatedAt) {
+      conditions.push("DATE(po.updated_at) = ?");
+      params.push(updatedAt);
+    }
+    if (ownerName) {
+      conditions.push("TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) LIKE ?");
+      params.push(`%${ownerName}%`);
+    }
+    if (mobile) {
+      conditions.push("r.mobile LIKE ?");
+      params.push(`%${mobile}%`);
     }
     if (search) {
       const like = `%${search}%`;
-      conditions.push("(TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) LIKE ? OR r.mobile LIKE ? OR p.property_number LIKE ?)");
-      params.push(like, like, like);
+      conditions.push(
+        "(TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) LIKE ? OR r.mobile LIKE ? OR p.property_number LIKE ? OR po.document_number LIKE ?)"
+      );
+      params.push(like, like, like, like);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -103,6 +147,7 @@ export const getOwnerships = async (req, res) => {
        FROM property_owners po
        INNER JOIN properties p ON po.property_id = p.id
        INNER JOIN residents r ON po.resident_id = r.id
+       LEFT JOIN users du ON po.document_uploaded_by = du.id
        ${whereClause}`,
       params
     );
@@ -118,6 +163,13 @@ export const getOwnerships = async (req, res) => {
         po.start_date,
         po.end_date,
         po.status,
+        po.document_number,
+        po.registration_date,
+        po.document_url,
+        po.document_name,
+        po.document_size,
+        po.document_uploaded_by,
+        du.name AS document_uploaded_by_name,
         po.notes,
         po.created_at,
         po.updated_at,
@@ -136,6 +188,7 @@ export const getOwnerships = async (req, res) => {
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
        INNER JOIN residents r ON po.resident_id = r.id
+       LEFT JOIN users du ON po.document_uploaded_by = du.id
        ${whereClause}
        ORDER BY po.created_at DESC, po.id DESC
        LIMIT ? OFFSET ?`,
@@ -179,6 +232,7 @@ export const getOwnershipById = async (req, res) => {
     const [rows] = await pool.query(
       `SELECT
         po.*,
+        du.name AS document_uploaded_by_name,
         p.property_number,
         p.property_type,
         p.society_id,
@@ -193,6 +247,7 @@ export const getOwnershipById = async (req, res) => {
        INNER JOIN properties p ON po.property_id = p.id
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
+       LEFT JOIN users du ON po.document_uploaded_by = du.id
        INNER JOIN residents r ON po.resident_id = r.id
        WHERE ${conditions.join(" AND ")}
        LIMIT 1`,
@@ -213,6 +268,13 @@ export const getOwnershipById = async (req, res) => {
         po.start_date,
         po.end_date,
         po.status,
+        po.document_number,
+        po.registration_date,
+        po.document_url,
+        po.document_name,
+        po.document_size,
+        po.document_uploaded_by,
+        du.name AS document_uploaded_by_name,
         po.notes,
         po.created_at,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS resident_name,
@@ -220,15 +282,745 @@ export const getOwnershipById = async (req, res) => {
         r.resident_code
        FROM property_owners po
        INNER JOIN residents r ON po.resident_id = r.id
+       LEFT JOIN users du ON po.document_uploaded_by = du.id
        WHERE po.property_id = ?
        ORDER BY po.start_date DESC, po.id DESC`,
       [record.property_id]
     );
 
-    return res.json({ data: record, history });
+    let statusHistory = [];
+    try {
+      const [shRows] = await pool.query(
+        `SELECT osh.*, u.name AS changed_by_name
+         FROM ownership_status_history osh
+         LEFT JOIN users u ON osh.changed_by = u.id
+         WHERE osh.ownership_id = ?
+         ORDER BY osh.created_at DESC, osh.id DESC`,
+        [id]
+      );
+      statusHistory = shRows;
+    } catch {
+      statusHistory = [];
+    }
+
+    return res.json({ data: record, history, statusHistory });
   } catch (error) {
     console.error("getOwnershipById error:", error);
     return res.status(500).json({ message: "Failed to fetch ownership details" });
+  }
+};
+
+export const getPropertyOwnershipHistory = async (req, res) => {
+  try {
+    const scope = await resolveSocietyScope(req);
+    if (scope.error) {
+      return res.status(scope.error.status).json({ message: scope.error.message });
+    }
+
+    const propertyId = parsePositiveInt(req.params.propertyId);
+    if (!propertyId) {
+      return res.status(400).json({ message: "Invalid property ID" });
+    }
+
+    const [propRows] = await pool.query(
+      "SELECT id, society_id, property_number FROM properties WHERE id = ? LIMIT 1",
+      [propertyId]
+    );
+    if (propRows.length === 0) {
+      return res.status(404).json({ message: "Property not found" });
+    }
+    if (scope.societyId && propRows[0].society_id !== scope.societyId) {
+      return res.status(403).json({ message: "Forbidden: cross-society access denied" });
+    }
+
+    const [history] = await pool.query(
+      `SELECT
+        po.*,
+        TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS resident_name,
+        r.mobile AS resident_mobile,
+        r.resident_code
+       FROM property_owners po
+       INNER JOIN residents r ON po.resident_id = r.id
+       LEFT JOIN users du ON po.document_uploaded_by = du.id
+       WHERE po.property_id = ?
+       ORDER BY po.status = 'active' DESC, po.start_date DESC, po.id DESC`,
+      [propertyId]
+    );
+
+    const activeTotalPct = history
+      .filter((h) => h.status === "active")
+      .reduce((sum, h) => sum + Number(h.ownership_percentage || 0), 0);
+
+    return res.json({
+      success: true,
+      data: history,
+      summary: {
+        activeTotalPercentage: Number(activeTotalPct.toFixed(2)),
+        remainingPercentage: Number(Math.max(0, 100 - activeTotalPct).toFixed(2)),
+      },
+    });
+  } catch (error) {
+    console.error("getPropertyOwnershipHistory error:", error);
+    return res.status(500).json({ message: "Failed to fetch property ownership history" });
+  }
+};
+
+export const getOwnershipStatusHistory = async (req, res) => {
+  try {
+    const scope = await resolveSocietyScope(req);
+    if (scope.error) {
+      return res.status(scope.error.status).json({ message: scope.error.message });
+    }
+
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ message: "Invalid ownership ID" });
+    }
+
+    const [existing] = await pool.query(
+      "SELECT po.id, p.society_id FROM property_owners po INNER JOIN properties p ON po.property_id = p.id WHERE po.id = ? LIMIT 1",
+      [id]
+    );
+    if (existing.length === 0) {
+      return res.status(404).json({ message: "Ownership record not found" });
+    }
+    if (scope.societyId && existing[0].society_id !== scope.societyId) {
+      return res.status(403).json({ message: "Forbidden: cross-society access denied" });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT osh.*, u.name AS changed_by_name
+       FROM ownership_status_history osh
+       LEFT JOIN users u ON osh.changed_by = u.id
+       WHERE osh.ownership_id = ?
+       ORDER BY osh.created_at DESC, osh.id DESC`,
+      [id]
+    );
+
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("getOwnershipStatusHistory error:", error);
+    return res.status(500).json({ message: "Failed to fetch ownership status history" });
+  }
+};
+
+export const createOwnership = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const scope = await resolveSocietyScope(req);
+    if (scope.error) {
+      return res.status(scope.error.status).json({ success: false, message: scope.error.message });
+    }
+
+    const {
+      society_id,
+      property_id,
+      resident_id,
+      ownership_type = "primary",
+      ownership_percentage = 100,
+      status = "active",
+      start_date,
+      end_date = null,
+      notes = null,
+      document_number = null,
+      registration_date = null,
+    } = req.body || {};
+
+    const societyId = scope.isSuperAdmin
+      ? parsePositiveInt(society_id) || scope.societyId
+      : scope.societyId;
+    const propertyId = parsePositiveInt(property_id);
+    const residentId = parsePositiveInt(resident_id);
+    const pct = Number(ownership_percentage);
+    let documentUrl = req.body?.document_url || null;
+    let documentName = null;
+    let documentSize = null;
+    let documentUploadedBy = null;
+    if (req.file) {
+      const uploaded = await uploadFileToS3(req.file, "ownership-documents");
+      documentUrl = uploaded?.url || null;
+      documentName = req.file.originalname || null;
+      documentSize = req.file.size || null;
+      documentUploadedBy = scope.userId || null;
+    }
+
+    if (!societyId || !propertyId || !residentId || !start_date) {
+      return res.status(400).json({
+        success: false,
+        message: "society_id, property_id, resident_id, and start_date are required",
+      });
+    }
+
+    if (!["primary", "co_owner"].includes(ownership_type)) {
+      return res.status(400).json({
+        success: false,
+        message: "ownership_type must be primary or co_owner",
+      });
+    }
+
+    if (!["active", "ended", "inactive"].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "status must be active, ended, or inactive",
+      });
+    }
+
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Ownership percentage must be greater than 0 and cannot exceed 100",
+      });
+    }
+
+    if (status === "ended" && !end_date) {
+      return res.status(400).json({
+        success: false,
+        message: "End date is required when status is ended",
+      });
+    }
+
+    if (end_date && end_date < start_date) {
+      return res.status(400).json({
+        success: false,
+        message: "End date cannot be earlier than start date",
+      });
+    }
+
+    await conn.beginTransaction();
+
+    // Validate property & resident belong to society
+    const [propRows] = await conn.query(
+      "SELECT id, society_id FROM properties WHERE id = ? AND society_id = ? LIMIT 1",
+      [propertyId, societyId]
+    );
+    if (propRows.length === 0) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Selected property does not belong to the selected society",
+      });
+    }
+
+    const [resRows] = await conn.query(
+      "SELECT id, society_id FROM residents WHERE id = ? AND society_id = ? AND deleted_at IS NULL LIMIT 1",
+      [residentId, societyId]
+    );
+    if (resRows.length === 0) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Selected resident does not belong to the selected society",
+      });
+    }
+
+    let warning = null;
+    if (status === "active") {
+      const [activeOwners] = await conn.query(
+        `SELECT id, resident_id, ownership_type, ownership_percentage
+         FROM property_owners
+         WHERE society_id = ? AND property_id = ? AND status = 'active'
+         FOR UPDATE`,
+        [societyId, propertyId]
+      );
+
+      if (activeOwners.some((o) => Number(o.resident_id) === residentId)) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message: "This resident already has an active ownership record for this property",
+        });
+      }
+
+      if (
+        ownership_type === "primary" &&
+        activeOwners.some((o) => o.ownership_type === "primary")
+      ) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message: "Only one active Primary Owner is allowed per property at a time",
+        });
+      }
+
+      const currentTotalPct = activeOwners.reduce(
+        (sum, o) => sum + Number(o.ownership_percentage || 0),
+        0
+      );
+      const nextTotalPct = Number((currentTotalPct + pct).toFixed(2));
+      if (nextTotalPct > 100) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Combined active ownership percentage cannot exceed 100% (current active: ${currentTotalPct}%, remaining: ${Number((100 - currentTotalPct).toFixed(2))}%)`,
+        });
+      }
+      if (nextTotalPct < 100) {
+        warning = `Ownership distribution is incomplete (${nextTotalPct}% of 100% assigned)`;
+      }
+    }
+
+    const [result] = await conn.query(
+      `INSERT INTO property_owners
+       (society_id, property_id, resident_id, ownership_type, ownership_percentage, start_date, end_date, status, notes, document_number, registration_date, document_url, document_name, document_size, document_uploaded_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        societyId,
+        propertyId,
+        residentId,
+        ownership_type,
+        pct,
+        start_date,
+        end_date || null,
+        status,
+        notes ? String(notes).trim() : null,
+        document_number ? String(document_number).trim() : null,
+        registration_date || null,
+        documentUrl,
+        documentName,
+        documentSize,
+        documentUploadedBy,
+      ]
+    );
+
+    await conn.query(
+      `INSERT INTO ownership_status_history
+       (ownership_id, previous_status, new_status, effective_date, reason, notes, changed_by)
+       VALUES (?, NULL, ?, ?, 'Ownership Created', ?, ?)`,
+      [
+        result.insertId,
+        status,
+        start_date,
+        notes ? String(notes).trim() : null,
+        scope.userId,
+      ]
+    );
+
+    await logAudit(conn, {
+      societyId,
+      entityType: "ownership",
+      entityId: result.insertId,
+      action: "create",
+      newStatus: status,
+      changedBy: scope.userId,
+    });
+
+    await conn.commit();
+
+    const [created] = await pool.query(
+      "SELECT * FROM property_owners WHERE id = ? LIMIT 1",
+      [result.insertId]
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: "Ownership record created successfully",
+      warning,
+      data: created[0],
+    });
+  } catch (error) {
+    await conn.rollback();
+    console.error("createOwnership error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  } finally {
+    conn.release();
+  }
+};
+
+export const updateOwnership = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const scope = await resolveSocietyScope(req);
+    if (scope.error) {
+      return res.status(scope.error.status).json({ success: false, message: scope.error.message });
+    }
+
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: "Invalid ownership ID" });
+    }
+
+    const body = req.body || {};
+    await conn.beginTransaction();
+
+    const [existingRows] = await conn.query(
+      "SELECT * FROM property_owners WHERE id = ? LIMIT 1 FOR UPDATE",
+      [id]
+    );
+    if (existingRows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ success: false, message: "Ownership record not found" });
+    }
+
+    const existing = existingRows[0];
+    if (scope.societyId && existing.society_id !== scope.societyId) {
+      await conn.rollback();
+      return res.status(403).json({ success: false, message: "Forbidden: cross-society access denied" });
+    }
+
+    const nextType = body.ownership_type ?? existing.ownership_type;
+    const nextPct =
+      body.ownership_percentage !== undefined && body.ownership_percentage !== ""
+        ? Number(body.ownership_percentage)
+        : Number(existing.ownership_percentage);
+    const nextStartDate = body.start_date || existing.start_date;
+    const nextEndDate = body.end_date !== undefined ? body.end_date || null : existing.end_date;
+    const nextNotes = body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
+    const nextDocNumber =
+      body.document_number !== undefined
+        ? body.document_number
+          ? String(body.document_number).trim()
+          : null
+        : existing.document_number;
+    const nextRegDate =
+      body.registration_date !== undefined
+        ? body.registration_date || null
+        : existing.registration_date;
+    let nextDocUrl = body.document_url || existing.document_url;
+    let nextDocName = existing.document_name || null;
+    let nextDocSize = existing.document_size || null;
+    let nextDocUploadedBy = existing.document_uploaded_by || null;
+    if (body.remove_document === "true" || body.remove_document === true) {
+      if (existing.document_url) {
+        await deleteFileFromS3(existing.document_url).catch((err) => {
+          console.error("Failed to delete old ownership document from S3:", err);
+        });
+      }
+      nextDocUrl = null;
+      nextDocName = null;
+      nextDocSize = null;
+      nextDocUploadedBy = null;
+    }
+    if (req.file) {
+      const uploaded = await updateFileInS3(
+        req.file,
+        existing.document_url,
+        "ownership-documents"
+      );
+      nextDocUrl = uploaded?.url || existing.document_url;
+      nextDocName = req.file.originalname || null;
+      nextDocSize = req.file.size || null;
+      nextDocUploadedBy = scope.userId || null;
+    }
+
+    if (!Number.isFinite(nextPct) || nextPct <= 0 || nextPct > 100) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Ownership percentage must be greater than 0 and cannot exceed 100",
+      });
+    }
+
+    if (nextEndDate && nextEndDate < nextStartDate) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "End date cannot be earlier than start date",
+      });
+    }
+
+    let warning = null;
+    if (existing.status === "active") {
+      const [otherActive] = await conn.query(
+        `SELECT id, ownership_type, ownership_percentage
+         FROM property_owners
+         WHERE society_id = ? AND property_id = ? AND status = 'active' AND id != ?
+         FOR UPDATE`,
+        [existing.society_id, existing.property_id, id]
+      );
+
+      if (
+        nextType === "primary" &&
+        otherActive.some((o) => o.ownership_type === "primary")
+      ) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message: "Only one active Primary Owner is allowed per property at a time",
+        });
+      }
+
+      const otherTotalPct = otherActive.reduce(
+        (sum, o) => sum + Number(o.ownership_percentage || 0),
+        0
+      );
+      const nextTotalPct = Number((otherTotalPct + nextPct).toFixed(2));
+      if (nextTotalPct > 100) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Combined active ownership percentage cannot exceed 100% (other active: ${otherTotalPct}%, remaining: ${Number((100 - otherTotalPct).toFixed(2))}%)`,
+        });
+      }
+      if (nextTotalPct < 100) {
+        warning = `Ownership distribution is incomplete (${nextTotalPct}% of 100% assigned)`;
+      }
+    }
+
+    await conn.query(
+      `UPDATE property_owners SET
+        ownership_type = ?,
+        ownership_percentage = ?,
+        start_date = ?,
+        end_date = ?,
+        notes = ?,
+        document_number = ?,
+        registration_date = ?,
+        document_url = ?,
+        document_name = ?,
+        document_size = ?,
+        document_uploaded_by = ?
+       WHERE id = ?`,
+      [
+        nextType,
+        nextPct,
+        nextStartDate,
+        nextEndDate,
+        nextNotes,
+        nextDocNumber,
+        nextRegDate,
+        nextDocUrl,
+        nextDocName,
+        nextDocSize,
+        nextDocUploadedBy,
+        id,
+      ]
+    );
+
+    await logAudit(conn, {
+      societyId: existing.society_id,
+      entityType: "ownership",
+      entityId: id,
+      action: "update",
+      changedBy: scope.userId,
+    });
+
+    await conn.commit();
+
+    const [updated] = await pool.query(
+      "SELECT * FROM property_owners WHERE id = ? LIMIT 1",
+      [id]
+    );
+
+    return res.json({
+      success: true,
+      message: "Ownership updated successfully",
+      warning,
+      data: updated[0],
+    });
+  } catch (error) {
+    await conn.rollback();
+    console.error("updateOwnership error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  } finally {
+    conn.release();
+  }
+};
+
+export const changeOwnershipStatus = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const scope = await resolveSocietyScope(req);
+    if (scope.error) {
+      return res.status(scope.error.status).json({ success: false, message: scope.error.message });
+    }
+
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, message: "Invalid ownership ID" });
+    }
+
+    const { status, effective_date, reason, notes = null } = req.body || {};
+    if (!["active", "ended"].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "New status must be active or ended",
+      });
+    }
+    if (!effective_date) {
+      return res.status(400).json({
+        success: false,
+        message: "Effective date is required",
+      });
+    }
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Reason is required",
+      });
+    }
+
+    await conn.beginTransaction();
+
+    const [existingRows] = await conn.query(
+      "SELECT * FROM property_owners WHERE id = ? LIMIT 1 FOR UPDATE",
+      [id]
+    );
+    if (existingRows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ success: false, message: "Ownership record not found" });
+    }
+
+    const existing = existingRows[0];
+    if (scope.societyId && existing.society_id !== scope.societyId) {
+      await conn.rollback();
+      return res.status(403).json({ success: false, message: "Forbidden: cross-society access denied" });
+    }
+
+    if (existing.status === status) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: `Ownership is already ${status}`,
+      });
+    }
+
+    const startDateStr =
+      existing.start_date instanceof Date
+        ? existing.start_date.toISOString().split("T")[0]
+        : String(existing.start_date).slice(0, 10);
+
+    if (effective_date < startDateStr) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Effective date cannot be earlier than the ownership start date",
+      });
+    }
+
+    if (status === "active") {
+      const [otherActive] = await conn.query(
+        `SELECT id, resident_id, ownership_type, ownership_percentage
+         FROM property_owners
+         WHERE society_id = ? AND property_id = ? AND status = 'active' AND id != ?
+         FOR UPDATE`,
+        [existing.society_id, existing.property_id, id]
+      );
+
+      if (otherActive.some((o) => Number(o.resident_id) === Number(existing.resident_id))) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message: "This resident already has another active ownership record for this property",
+        });
+      }
+
+      if (
+        existing.ownership_type === "primary" &&
+        otherActive.some((o) => o.ownership_type === "primary")
+      ) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          message: "Only one active Primary Owner is allowed per property at a time",
+        });
+      }
+
+      const otherTotalPct = otherActive.reduce(
+        (sum, o) => sum + Number(o.ownership_percentage || 0),
+        0
+      );
+      if (otherTotalPct + Number(existing.ownership_percentage) > 100) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Cannot reactivate: combined ownership would exceed 100% (current active: ${otherTotalPct}%)`,
+        });
+      }
+    }
+
+    const nextEndDate = status === "ended" ? effective_date : null;
+    await conn.query(
+      "UPDATE property_owners SET status = ?, end_date = ? WHERE id = ?",
+      [status, nextEndDate, id]
+    );
+
+    await conn.query(
+      `INSERT INTO ownership_status_history
+       (ownership_id, previous_status, new_status, effective_date, reason, notes, changed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        existing.status,
+        status,
+        effective_date,
+        String(reason).trim(),
+        notes ? String(notes).trim() : null,
+        scope.userId,
+      ]
+    );
+
+    await logAudit(conn, {
+      societyId: existing.society_id,
+      entityType: "ownership",
+      entityId: id,
+      action: "status_change",
+      oldStatus: existing.status,
+      newStatus: status,
+      reason: String(reason).trim(),
+      effectiveDate: effective_date,
+      changedBy: scope.userId,
+    });
+
+    await conn.commit();
+
+    return res.json({
+      success: true,
+      message: "Ownership status updated successfully",
+    });
+  } catch (error) {
+    await conn.rollback();
+    console.error("changeOwnershipStatus error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  } finally {
+    conn.release();
+  }
+};
+
+export const downloadOwnershipDocument = async (req, res) => {
+  try {
+    const scope = await resolveSocietyScope(req);
+    if (scope.error) {
+      return res.status(scope.error.status).json({ message: scope.error.message });
+    }
+
+    const id = parsePositiveInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ message: "Invalid ownership ID" });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT po.document_url, p.society_id
+       FROM property_owners po
+       INNER JOIN properties p ON po.property_id = p.id
+       WHERE po.id = ?
+       LIMIT 1`,
+      [id]
+    );
+
+    if (rows.length === 0 || !rows[0].document_url) {
+      return res.status(404).json({ message: "Ownership document not found" });
+    }
+    if (scope.societyId && rows[0].society_id !== scope.societyId) {
+      return res.status(403).json({ message: "Forbidden: cross-society access denied" });
+    }
+
+    const docUrl = rows[0].document_url;
+    const fileName = docUrl.split("/").pop()?.split("?")[0] || "ownership-document";
+
+    const upstream = await fetch(docUrl);
+    if (!upstream.ok) {
+      return res.status(502).json({ message: "Failed to fetch document from storage" });
+    }
+
+    const contentType = upstream.headers.get("content-type") || "application/octet-stream";
+    const buffer = Buffer.from(await upstream.arrayBuffer());
+
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+    return res.send(buffer);
+  } catch (error) {
+    console.error("downloadOwnershipDocument error:", error);
+    return res.status(500).json({ message: "Failed to download ownership document" });
   }
 };
 
@@ -252,7 +1044,7 @@ export const deleteOwnership = async (req, res) => {
     }
 
     const [rows] = await pool.query(
-      `SELECT po.id
+      `SELECT po.id, p.society_id
        FROM property_owners po
        INNER JOIN properties p ON po.property_id = p.id
        WHERE ${conditions.join(" AND ")}
@@ -265,6 +1057,14 @@ export const deleteOwnership = async (req, res) => {
     }
 
     await pool.query("DELETE FROM property_owners WHERE id = ?", [id]);
+    await logAudit(pool, {
+      societyId: rows[0].society_id,
+      entityType: "ownership",
+      entityId: id,
+      action: "delete",
+      changedBy: scope.userId,
+    });
+
     return res.json({ message: "Ownership record deleted" });
   } catch (error) {
     console.error("deleteOwnership error:", error);

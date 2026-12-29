@@ -1,4 +1,5 @@
 import pool from "../config/db.js";
+import { recordStatusHistory, logAudit } from "../utils/statusHistory.js";
 
 const parsePositiveInt = (value) => {
   const parsed = Number(value);
@@ -870,6 +871,17 @@ export const updateSocietyStructureStatus = async (req, res) => {
       [structureId, societyId]
     );
 
+    await recordStatusHistory(pool, {
+      societyId,
+      entityType: "society_structure",
+      entityId: structureId,
+      oldStatus: existingRows[0]?.status || null,
+      newStatus: status,
+      reason: req.body.reason || null,
+      effectiveDate: req.body.effective_date || null,
+      changedBy: req.user?.userId ?? req.user?.id ?? null,
+    });
+
     return res.json({
       success: true,
       message: "Society structure status updated successfully",
@@ -1066,6 +1078,14 @@ export const deleteSocietyStructure = async (req, res) => {
       );
     }
 
+    await logAudit(pool, {
+      societyId,
+      entityType: "society_structure",
+      entityId: structureId,
+      action: permanent ? "permanent_delete" : "soft_delete",
+      changedBy: deletedBy,
+    });
+
     return res.json({
       success: true,
       message: permanent
@@ -1105,6 +1125,15 @@ export const restoreSocietyStructure = async (req, res) => {
     if (result.affectedRows === 0) {
       return res.status(404).json({ success: false, message: "Deleted society structure not found" });
     }
+    await logAudit(pool, {
+      societyId,
+      entityType: "society_structure",
+      entityId: structureId,
+      action: "restore",
+      newStatus: "active",
+      changedBy: req.user?.userId ?? req.user?.id ?? null,
+    });
+
     return res.json({ success: true, message: "Society structure restored successfully" });
   } catch (error) {
     console.error("Restore society structure error:", error);

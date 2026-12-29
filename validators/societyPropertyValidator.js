@@ -9,7 +9,6 @@ export const PROPERTY_TYPES = [
   "other",
 ];
 export const AREA_UNITS = ["sq_ft", "sq_m"];
-export const OCCUPANCY_STATUSES = ["occupied", "vacant"];
 export const PROPERTY_STATUSES = ["active", "on_hold", "inactive"];
 export const BHK_TYPES = [
   "1 RK",
@@ -136,13 +135,6 @@ export const createSocietyPropertySchema = yup.object({
     .string()
     .oneOf(AREA_UNITS, `Area unit must be one of: ${AREA_UNITS.join(", ")}`)
     .default("sq_ft"),
-  occupancy_status: yup
-    .string()
-    .oneOf(
-      OCCUPANCY_STATUSES,
-      `Occupancy status must be one of: ${OCCUPANCY_STATUSES.join(", ")}`
-    )
-    .default("vacant"),
   property_status: yup
     .string()
     .oneOf(
@@ -197,12 +189,6 @@ export const updateSocietyPropertySchema = yup.object({
   area_unit: yup
     .string()
     .oneOf(AREA_UNITS, `Area unit must be one of: ${AREA_UNITS.join(", ")}`),
-  occupancy_status: yup
-    .string()
-    .oneOf(
-      OCCUPANCY_STATUSES,
-      `Occupancy status must be one of: ${OCCUPANCY_STATUSES.join(", ")}`
-    ),
   property_status: yup
     .string()
     .oneOf(
@@ -240,14 +226,4 @@ export const updateSocietyPropertyStatusSchema = yup.object({
         schema.required("Hold reason is required when property status is on_hold"),
       otherwise: (schema) => schema.nullable(),
     }),
-});
-
-export const updateSocietyPropertyOccupancySchema = yup.object({
-  occupancy_status: yup
-    .string()
-    .oneOf(
-      OCCUPANCY_STATUSES,
-      `Occupancy status must be one of: ${OCCUPANCY_STATUSES.join(", ")}`
-    )
-    .required("Occupancy status is required"),
 });

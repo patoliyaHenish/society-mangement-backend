@@ -2,11 +2,11 @@ import express from "express";
 import {
   createSocietyProperty,
   deleteSocietyProperty,
+  getSocietyPropertyOptions,
   restoreSocietyProperty,
   getSocietyProperties,
   getSocietyPropertyById,
   updateSocietyProperty,
-  updateSocietyPropertyOccupancy,
   updateSocietyPropertyStatus,
 } from "../controllers/societyPropertyController.js";
 import { authenticate } from "../middleware/auth.middleware.js";
@@ -14,7 +14,6 @@ import { authorizePermission } from "../middleware/permission.middleware.js";
 import { validate } from "../middleware/validate.middleware.js";
 import {
   createSocietyPropertySchema,
-  updateSocietyPropertyOccupancySchema,
   updateSocietyPropertySchema,
   updateSocietyPropertyStatusSchema,
 } from "../validators/societyPropertyValidator.js";
@@ -23,6 +22,7 @@ const router = express.Router();
 
 router.use(authenticate);
 
+router.get("/options", getSocietyPropertyOptions);
 router.get(
   "/",
   authorizePermission("society_property.view"),
@@ -54,13 +54,6 @@ router.patch(
   authorizePermission("society_property.change_status"),
   validate(updateSocietyPropertyStatusSchema),
   updateSocietyPropertyStatus
-);
-
-router.patch(
-  "/:id/occupancy",
-  authorizePermission("society_property.change_occupancy"),
-  validate(updateSocietyPropertyOccupancySchema),
-  updateSocietyPropertyOccupancy
 );
 
 router.patch(

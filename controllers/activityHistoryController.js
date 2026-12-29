@@ -101,7 +101,7 @@ export const getActivityHistory = async (req, res) => {
 
     const [countRows] = await pool.query(
       `SELECT COUNT(*) AS total
-       FROM resident_activity_logs ral
+       FROM audit_logs ral
        LEFT JOIN residents r ON ral.resident_id = r.id
        LEFT JOIN properties p ON ral.property_id = p.id
        LEFT JOIN users u ON ral.performed_by = u.id
@@ -127,7 +127,7 @@ export const getActivityHistory = async (req, res) => {
         p.property_number,
         u.fullName AS performed_by_name,
         u.email AS performed_by_email
-       FROM resident_activity_logs ral
+       FROM audit_logs ral
        LEFT JOIN residents r ON ral.resident_id = r.id
        LEFT JOIN properties p ON ral.property_id = p.id
        LEFT JOIN users u ON ral.performed_by = u.id
@@ -179,7 +179,7 @@ export const getActivityById = async (req, res) => {
         p.property_number,
         u.fullName AS performed_by_name,
         u.email AS performed_by_email
-       FROM resident_activity_logs ral
+       FROM audit_logs ral
        LEFT JOIN residents r ON ral.resident_id = r.id
        LEFT JOIN properties p ON ral.property_id = p.id
        LEFT JOIN users u ON ral.performed_by = u.id

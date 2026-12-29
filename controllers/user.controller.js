@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import pool from "../config/db.js";
+import { recordStatusHistory } from "../utils/statusHistory.js";
 
 export const createResidentOwner = async (req, res) => {
   try {
@@ -125,6 +126,19 @@ export const updateResidentOwner = async (req, res) => {
         id,
       ]
     );
+
+    if (statusChanged) {
+      await recordStatusHistory(pool, {
+        societyId: existing.society_id || null,
+        entityType: "user",
+        entityId: Number(id),
+        oldStatus: existing.status,
+        newStatus: status,
+        reason: req.body.reason || null,
+        effectiveDate: req.body.effective_date || null,
+        changedBy: req.user?.userId ?? req.user?.id ?? null,
+      });
+    }
 
     return res.status(200).json({
       success: true,

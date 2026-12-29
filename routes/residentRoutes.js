@@ -8,6 +8,7 @@ import {
   checkDuplicateResident,
   createResident,
   deleteResident,
+  getResidentOptions,
   restoreResident,
   endPropertyOwnership,
   exportResidents,
@@ -37,6 +38,7 @@ const router = express.Router();
 
 router.use(authenticate);
 
+router.get("/options", getResidentOptions);
 router.get("/", authorizePermission("resident.view"), getResidents);
 router.get("/export", authorizePermission("resident.export"), exportResidents);
 router.post("/import", authorizePermission("resident.import"), importResidents);

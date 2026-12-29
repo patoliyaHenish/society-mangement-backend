@@ -3,8 +3,6 @@ import { logAudit } from "../utils/statusHistory.js";
 import { deleteFileFromS3, updateFileInS3, uploadFileToS3 } from "../utils/s3.js";
 import {
   assignPropertyOwner,
-  endPropertyOwnership,
-  transferPropertyOwnership,
   updatePropertyOwnership,
 } from "./residentController.js";
 
@@ -664,6 +662,29 @@ export const updateOwnership = async (req, res) => {
         : Number(existing.ownership_percentage);
     const nextStartDate = body.start_date || existing.start_date;
     const nextEndDate = body.end_date !== undefined ? body.end_date || null : existing.end_date;
+
+    const existingStartStr =
+      existing.start_date instanceof Date
+        ? existing.start_date.toISOString().split("T")[0]
+        : String(existing.start_date || "").slice(0, 10);
+    const existingEndStr = existing.end_date
+      ? existing.end_date instanceof Date
+        ? existing.end_date.toISOString().split("T")[0]
+        : String(existing.end_date).slice(0, 10)
+      : null;
+
+    if (
+      existing.status === "ended" &&
+      ((body.start_date && String(body.start_date).slice(0, 10) !== existingStartStr) ||
+        (body.end_date !== undefined &&
+          (body.end_date ? String(body.end_date).slice(0, 10) : null) !== existingEndStr))
+    ) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Cannot modify start or end date of a historical (ended) ownership record",
+      });
+    }
     const nextNotes = body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
     const nextDocNumber =
       body.document_number !== undefined
@@ -1072,9 +1093,228 @@ export const deleteOwnership = async (req, res) => {
   }
 };
 
+export const transferPropertyOwnership = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const scope = await resolveSocietyScope(req);
+    if (scope.error) {
+      return res.status(scope.error.status).json({ success: false, message: scope.error.message });
+    }
+
+    const {
+      society_id,
+      property_id,
+      new_primary_owner_id,
+      co_owners = [],
+      transfer_date,
+      ownership_percentage,
+      notes = null,
+    } = req.body || {};
+
+    const societyId = scope.isSuperAdmin
+      ? parsePositiveInt(society_id) || scope.societyId
+      : scope.societyId;
+    const propId = parsePositiveInt(property_id);
+    const primaryOwnerId = parsePositiveInt(new_primary_owner_id);
+
+    if (!societyId || !propId || !primaryOwnerId || !transfer_date) {
+      return res.status(400).json({
+        success: false,
+        message: "society_id, property_id, new_primary_owner_id, and transfer_date are required",
+      });
+    }
+
+    const coOwnersList = Array.isArray(co_owners) ? co_owners : [];
+    const totalCoPct = coOwnersList.reduce(
+      (sum, c) => sum + Number(c?.ownership_percentage || 0),
+      0
+    );
+    const requestedPrimaryPct =
+      ownership_percentage !== undefined && ownership_percentage !== ""
+        ? Number(ownership_percentage)
+        : Number((100 - totalCoPct).toFixed(2));
+
+    if (!Number.isFinite(requestedPrimaryPct) || requestedPrimaryPct <= 0 || requestedPrimaryPct > 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Ownership percentage must be greater than 0 and cannot exceed 100",
+      });
+    }
+
+    const combinedNewPct = Number((requestedPrimaryPct + totalCoPct).toFixed(2));
+    if (combinedNewPct > 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Combined ownership percentage cannot exceed 100%",
+      });
+    }
+
+    await conn.beginTransaction();
+
+    // Validate property belongs to society
+    const [propRows] = await conn.query(
+      "SELECT id, society_id FROM properties WHERE id = ? AND society_id = ? LIMIT 1",
+      [propId, societyId]
+    );
+    if (propRows.length === 0) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Selected property does not belong to the selected society",
+      });
+    }
+
+    // Validate new primary owner belongs to society
+    const [residentRows] = await conn.query(
+      "SELECT id FROM residents WHERE id = ? AND society_id = ? AND deleted_at IS NULL LIMIT 1",
+      [primaryOwnerId, societyId]
+    );
+    if (residentRows.length === 0) {
+      await conn.rollback();
+      return res.status(400).json({
+        success: false,
+        message: "Selected new owner does not belong to this society",
+      });
+    }
+
+    // Lock active ownership rows for this property
+    const [activeRows] = await conn.query(
+      `SELECT id, resident_id, ownership_type, ownership_percentage, start_date, status
+       FROM property_owners
+       WHERE society_id = ? AND property_id = ? AND status = 'active'
+       FOR UPDATE`,
+      [societyId, propId]
+    );
+
+    // End current active primary/all owners (preserve history)
+    for (const row of activeRows) {
+      const startStr =
+        row.start_date instanceof Date
+          ? row.start_date.toISOString().split("T")[0]
+          : String(row.start_date || "").slice(0, 10);
+      if (startStr && transfer_date < startStr) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Transfer date cannot be earlier than existing ownership start date (${startStr})`,
+        });
+      }
+
+      await conn.query(
+        "UPDATE property_owners SET status = 'ended', end_date = ? WHERE id = ?",
+        [transfer_date, row.id]
+      );
+      await conn.query(
+        `INSERT INTO ownership_status_history
+         (ownership_id, previous_status, new_status, effective_date, reason, notes, changed_by)
+         VALUES (?, ?, 'ended', ?, 'Ownership Transferred', ?, ?)`,
+        [row.id, row.status, transfer_date, notes ? String(notes).trim() : null, scope.userId]
+      );
+    }
+
+    // Prevent duplicate resident IDs in new owners
+    const seenResidents = new Set([primaryOwnerId]);
+    for (const co of coOwnersList) {
+      const coId = parsePositiveInt(co?.resident_id);
+      if (!coId || seenResidents.has(coId)) {
+        await conn.rollback();
+        return res.status(400).json({
+          success: false,
+          message: "Duplicate or invalid co-owner resident in transfer request",
+        });
+      }
+      seenResidents.add(coId);
+    }
+
+    // Create new primary owner record
+    const [primaryInsert] = await conn.query(
+      `INSERT INTO property_owners
+       (society_id, property_id, resident_id, ownership_type, ownership_percentage, start_date, status, notes)
+       VALUES (?, ?, ?, 'primary', ?, ?, 'active', ?)`,
+      [societyId, propId, primaryOwnerId, requestedPrimaryPct, transfer_date, notes ? String(notes).trim() : null]
+    );
+    await conn.query(
+      `INSERT INTO ownership_status_history
+       (ownership_id, previous_status, new_status, effective_date, reason, notes, changed_by)
+       VALUES (?, NULL, 'active', ?, 'Ownership Transferred', ?, ?)`,
+      [primaryInsert.insertId, transfer_date, notes ? String(notes).trim() : null, scope.userId]
+    );
+
+    // Create co-owner records if provided
+    for (const co of coOwnersList) {
+      const coId = parsePositiveInt(co?.resident_id);
+      const coPct = Number(co?.ownership_percentage || 0);
+      if (coId && coPct > 0) {
+        const [coRes] = await conn.query(
+          "SELECT id FROM residents WHERE id = ? AND society_id = ? AND deleted_at IS NULL LIMIT 1",
+          [coId, societyId]
+        );
+        if (coRes.length === 0) {
+          await conn.rollback();
+          return res.status(400).json({
+            success: false,
+            message: "Selected co-owner does not belong to this society",
+          });
+        }
+        const [coInsert] = await conn.query(
+          `INSERT INTO property_owners
+           (society_id, property_id, resident_id, ownership_type, ownership_percentage, start_date, status, notes)
+           VALUES (?, ?, ?, 'co_owner', ?, ?, 'active', ?)`,
+          [societyId, propId, coId, coPct, transfer_date, notes ? String(notes).trim() : null]
+        );
+        await conn.query(
+          `INSERT INTO ownership_status_history
+           (ownership_id, previous_status, new_status, effective_date, reason, notes, changed_by)
+           VALUES (?, NULL, 'active', ?, 'Ownership Transferred', ?, ?)`,
+          [coInsert.insertId, transfer_date, notes ? String(notes).trim() : null, scope.userId]
+        );
+      }
+    }
+
+    await logAudit(conn, {
+      societyId,
+      entityType: "ownership",
+      entityId: primaryInsert.insertId,
+      action: "transfer",
+      newStatus: "active",
+      effectiveDate: transfer_date,
+      reason: "Ownership Transferred",
+      changedBy: scope.userId,
+    });
+
+    await conn.commit();
+
+    const warning =
+      combinedNewPct < 100
+        ? `Ownership distribution is incomplete (${combinedNewPct}% of 100% assigned)`
+        : null;
+
+    return res.json({
+      success: true,
+      message: "Property ownership transferred successfully",
+      warning,
+    });
+  } catch (error) {
+    await conn.rollback();
+    console.error("transferPropertyOwnership error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  } finally {
+    conn.release();
+  }
+};
+
+export const endPropertyOwnership = async (req, res) => {
+  const effectiveDate = req.body?.end_date || new Date().toISOString().slice(0, 10);
+  req.body = {
+    status: "ended",
+    effective_date: effectiveDate,
+    reason: req.body?.reason || "Ownership Ended",
+    notes: req.body?.notes || null,
+  };
+  return changeOwnershipStatus(req, res);
+};
+
 export {
   assignPropertyOwner,
   updatePropertyOwnership,
-  endPropertyOwnership,
-  transferPropertyOwnership,
 };

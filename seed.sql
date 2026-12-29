@@ -52,7 +52,6 @@ INSERT INTO permissions (permissionName, description) VALUES
   ('ownership.view', 'View property ownership records'),
   ('ownership.create', 'Assign property ownership'),
   ('ownership.update', 'Update property ownership'),
-  ('ownership.edit', 'Edit property ownership'),
   ('ownership.change_status', 'Change property ownership status'),
   ('ownership.view_history', 'View property ownership status and ownership history'),
   ('ownership.transfer', 'Transfer property ownership'),

@@ -610,3 +610,7 @@ ALTER TABLE property_owners
   ADD COLUMN IF NOT EXISTS document_name VARCHAR(255) NULL DEFAULT NULL,
   ADD COLUMN IF NOT EXISTS document_size BIGINT UNSIGNED NULL DEFAULT NULL,
   ADD COLUMN IF NOT EXISTS document_uploaded_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+-- 8. Ownership audit: composite index for active ownership lookups & locking
+CREATE INDEX idx_po_society_property_status
+  ON property_owners (society_id, property_id, status);

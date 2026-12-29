@@ -14,7 +14,7 @@ import {
 } from "../controllers/ownershipController.js";
 import { authenticate } from "../middleware/auth.middleware.js";
 import { authorizePermission } from "../middleware/permission.middleware.js";
-import { upload } from "../middleware/upload.middleware.js";
+import { uploadOwnershipDocument } from "../middleware/upload.middleware.js";
 
 const router = express.Router();
 
@@ -40,14 +40,14 @@ router.get("/:id", authorizePermission("ownership.view"), getOwnershipById);
 router.post(
   "/",
   authorizePermission("ownership.create"),
-  upload.single("document"),
+  uploadOwnershipDocument.single("document"),
   createOwnership
 );
 router.post("/transfer", authorizePermission("ownership.transfer"), transferPropertyOwnership);
 router.put(
   "/:id",
   authorizePermission("ownership.update"),
-  upload.single("document"),
+  uploadOwnershipDocument.single("document"),
   updateOwnership
 );
 router.patch(

@@ -94,6 +94,7 @@ export const getResidents = async (req, res) => {
         r.id,
         r.society_id,
         s.name AS society_name,
+        s.theme_color AS society_color,
         s.society_code,
         r.first_name,
         r.last_name,
@@ -133,6 +134,7 @@ export const getResidents = async (req, res) => {
         r.id,
         r.society_id,
         s.name AS society_name,
+        s.theme_color AS society_color,
         s.society_code,
         r.first_name,
         r.last_name,
@@ -172,6 +174,7 @@ export const getResidents = async (req, res) => {
         r.id,
         r.society_id,
         s.name AS society_name,
+        s.theme_color AS society_color,
         s.society_code,
         r.first_name,
         r.last_name,
@@ -211,6 +214,7 @@ export const getResidents = async (req, res) => {
         r.id,
         r.society_id,
         s.name AS society_name,
+        s.theme_color AS society_color,
         s.society_code,
         r.first_name,
         r.last_name,
@@ -431,23 +435,23 @@ export const getResidentById = async (req, res) => {
     const [rows] =
       isSuperAdmin && !societyId
         ? await pool.query(
-            `SELECT r.*, s.name AS society_name, s.society_code, su.name AS status_updated_by_name, du.name AS deleted_by_name
+            `SELECT r.*, s.name AS society_name, s.society_code, s.theme_color AS society_color, su.name AS status_updated_by_name, du.name AS deleted_by_name
              FROM residents r
              LEFT JOIN societies s ON r.society_id = s.id
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
              WHERE r.id = ? LIMIT 1`,
-            [residentId]
-          )
+          [residentId]
+        )
         : await pool.query(
-            `SELECT r.*, s.name AS society_name, s.society_code, su.name AS status_updated_by_name, du.name AS deleted_by_name
+            `SELECT r.*, s.name AS society_name, s.society_code, s.theme_color AS society_color, su.name AS status_updated_by_name, du.name AS deleted_by_name
              FROM residents r
              LEFT JOIN societies s ON r.society_id = s.id
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
              WHERE r.id = ? AND r.society_id = ? LIMIT 1`,
-            [residentId, societyId]
-          );
+          [residentId, societyId]
+        );
 
     if (rows.length === 0) {
       return res.status(404).json({
@@ -720,21 +724,21 @@ export const updateResident = async (req, res) => {
     const [existingRows] =
       isSuperAdmin && !societyId
         ? await pool.query(
-            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+          `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
              FROM residents r
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
              WHERE r.id = ? LIMIT 1`,
-            [residentId]
-          )
+          [residentId]
+        )
         : await pool.query(
-            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+          `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
              FROM residents r
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
              WHERE r.id = ? AND r.society_id = ? LIMIT 1`,
-            [residentId, societyId]
-          );
+          [residentId, societyId]
+        );
 
     if (existingRows.length === 0) {
       return res.status(404).json({
@@ -793,18 +797,18 @@ export const updateResident = async (req, res) => {
       req.body.first_name !== undefined
         ? String(req.body.first_name || "").trim()
         : (req.body.name !== undefined
-            ? String(req.body.name || "").trim().split(/\s+/)[0] || ""
-            : existing.first_name);
+          ? String(req.body.name || "").trim().split(/\s+/)[0] || ""
+          : existing.first_name);
     const nextLastName =
       req.body.last_name !== undefined
         ? (String(req.body.last_name || "").trim() || null)
         : (req.body.name !== undefined
-            ? (String(req.body.name || "").trim().split(/\s+/).slice(1).join(" ") || null)
-            : existing.last_name);
+          ? (String(req.body.name || "").trim().split(/\s+/).slice(1).join(" ") || null)
+          : existing.last_name);
 
     const nextStatus =
       req.body.status !== undefined &&
-      RESIDENT_STATUSES.includes(String(req.body.status).trim())
+        RESIDENT_STATUSES.includes(String(req.body.status).trim())
         ? String(req.body.status).trim()
         : existing.status;
     const statusChanged = nextStatus !== existing.status;
@@ -894,21 +898,21 @@ export const updateResidentStatus = async (req, res) => {
     const [existingRows] =
       isSuperAdmin && !societyId
         ? await pool.query(
-            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+          `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
              FROM residents r
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
              WHERE r.id = ? LIMIT 1`,
-            [residentId]
-          )
+          [residentId]
+        )
         : await pool.query(
-            `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
+          `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name
              FROM residents r
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
              WHERE r.id = ? AND r.society_id = ? LIMIT 1`,
-            [residentId, societyId]
-          );
+          [residentId, societyId]
+        );
 
     if (existingRows.length === 0) {
       return res.status(404).json({
@@ -1466,12 +1470,12 @@ export const deleteResident = async (req, res) => {
     const [existingRows] =
       isSuperAdmin && !societyId
         ? await pool.query("SELECT id FROM residents WHERE id = ? LIMIT 1", [
-            residentId,
-          ])
+          residentId,
+        ])
         : await pool.query(
-            "SELECT id FROM residents WHERE id = ? AND society_id = ? LIMIT 1",
-            [residentId, societyId]
-          );
+          "SELECT id FROM residents WHERE id = ? AND society_id = ? LIMIT 1",
+          [residentId, societyId]
+        );
 
     if (existingRows.length === 0) {
       return res.status(404).json({
@@ -2157,6 +2161,7 @@ export const exportResidents = async (req, res) => {
         r.id,
         r.society_id,
         s.name AS society_name,
+        s.theme_color AS society_color,
         r.first_name,
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
@@ -2200,6 +2205,7 @@ export const exportResidents = async (req, res) => {
         r.id,
         r.society_id,
         s.name AS society_name,
+        s.theme_color AS society_color,
         r.first_name,
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
@@ -2243,6 +2249,7 @@ export const exportResidents = async (req, res) => {
         r.id,
         r.society_id,
         s.name AS society_name,
+        s.theme_color AS society_color,
         r.first_name,
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
@@ -2287,6 +2294,7 @@ export const exportResidents = async (req, res) => {
         r.id,
         r.society_id,
         s.name AS society_name,
+        s.theme_color AS society_color,
         r.first_name,
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
@@ -2667,13 +2675,13 @@ export const restoreResident = async (req, res) => {
     const [result] =
       isSuperAdmin && !societyId
         ? await pool.query(
-            "UPDATE residents SET status = 'active', is_deleted = FALSE, deleted_at = NULL, deleted_by = NULL WHERE id = ? AND deleted_at IS NOT NULL",
-            [residentId]
-          )
+          "UPDATE residents SET status = 'active', is_deleted = FALSE, deleted_at = NULL, deleted_by = NULL WHERE id = ? AND deleted_at IS NOT NULL",
+          [residentId]
+        )
         : await pool.query(
-            "UPDATE residents SET status = 'active', is_deleted = FALSE, deleted_at = NULL, deleted_by = NULL WHERE id = ? AND society_id = ? AND deleted_at IS NOT NULL",
-            [residentId, societyId]
-          );
+          "UPDATE residents SET status = 'active', is_deleted = FALSE, deleted_at = NULL, deleted_by = NULL WHERE id = ? AND society_id = ? AND deleted_at IS NOT NULL",
+          [residentId, societyId]
+        );
     if (result.affectedRows === 0) {
       return res.status(404).json({ success: false, message: "Deleted resident not found" });
     }

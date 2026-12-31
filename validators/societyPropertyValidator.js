@@ -161,7 +161,7 @@ export const createSocietyPropertySchema = yup.object({
     .oneOf([...BHK_TYPES, null], `BHK type must be one of: ${BHK_TYPES.join(", ")}`)
     .default(null),
   floors: floorsArraySchema.default([]),
-  area: nullablePositiveNumber.default(null),
+  area: yup.string().trim().max(100, "Area must be at most 100 characters").nullable().default(null),
   area_unit: yup
     .string()
     .oneOf(AREA_UNITS, `Area unit must be one of: ${AREA_UNITS.join(", ")}`)
@@ -216,7 +216,7 @@ export const updateSocietyPropertySchema = yup.object({
     .nullable()
     .oneOf([...BHK_TYPES, null], `BHK type must be one of: ${BHK_TYPES.join(", ")}`),
   floors: floorsArraySchema,
-  area: nullablePositiveNumber,
+  area: yup.string().trim().max(100, "Area must be at most 100 characters").nullable(),
   area_unit: yup
     .string()
     .oneOf(AREA_UNITS, `Area unit must be one of: ${AREA_UNITS.join(", ")}`),

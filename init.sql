@@ -760,3 +760,7 @@ CREATE TABLE IF NOT EXISTS api_error (
   INDEX idx_api_error_created_at (created_at),
   INDEX idx_api_error_user_id (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Change property area column to text/varchar to support dimensions & text values
+ALTER TABLE properties
+  MODIFY COLUMN area VARCHAR(100) NULL;

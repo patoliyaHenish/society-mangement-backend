@@ -1,6 +1,36 @@
 import pool from "../config/db.js";
 import { SOCIETY_STATUSES, recordStatusHistory, logAudit } from "../utils/statusHistory.js";
 
+export const getSocietyOptions = async (req, res) => {
+  try {
+    const search = String(req.query.search || req.query.q || "").trim();
+    const conditions = ["deleted_at IS NULL", "status = 'active'"];
+    const params = [];
+    if (search) {
+      conditions.push("(name LIKE ? OR society_code LIKE ?)");
+      params.push(`%${search}%`, `%${search}%`);
+    }
+    const [rows] = await pool.query(
+      `SELECT id, name, society_code, status
+       FROM societies
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY name ASC
+       LIMIT 50`,
+      params
+    );
+    return res.json({
+      success: true,
+      data: rows,
+    });
+  } catch (error) {
+    console.error("getSocietyOptions error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch society options",
+    });
+  }
+};
+
 export const getSocieties = async (req, res) => {
   try {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);

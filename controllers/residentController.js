@@ -1596,7 +1596,7 @@ export const searchResidents = async (req, res) => {
       params.push(societyId);
     }
     if (q) {
-      conditions.push("(name LIKE ? OR mobile LIKE ?)");
+      conditions.push("(TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, ''))) LIKE ? OR mobile LIKE ?)");
       params.push(`%${q}%`, `%${q}%`);
     }
 
@@ -1662,7 +1662,7 @@ export const searchResidents = async (req, res) => {
     const whereClause =
       conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const [rows] = await pool.query(
-      `SELECT id, society_id, name, mobile, email, status
+      `SELECT id, society_id, TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, ''))) AS name, mobile, email, status
        FROM residents
        ${whereClause}
        ORDER BY name ASC

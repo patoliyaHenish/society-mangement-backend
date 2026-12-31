@@ -75,7 +75,12 @@ INSERT INTO permissions (permissionName, description) VALUES
   ('society_property.restore', 'Restore deleted properties'),
   ('society_property.permanent_delete', 'Permanently delete properties'),
   ('resident.restore', 'Restore deleted residents'),
-  ('resident.permanent_delete', 'Permanently delete residents')
+  ('resident.permanent_delete', 'Permanently delete residents'),
+  ('occupancy.view', 'View property occupancy records'),
+  ('occupancy.create', 'Add property occupants'),
+  ('occupancy.update', 'Update property occupants'),
+  ('occupancy.move_out', 'Move out occupants'),
+  ('occupancy.change_status', 'Change occupancy status')
 ON DUPLICATE KEY UPDATE
   description = VALUES(description);
 

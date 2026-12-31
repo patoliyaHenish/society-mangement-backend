@@ -56,7 +56,7 @@ export const getTenants = async (req, res) => {
     const propertyId = parsePositiveInt(req.query.property_id);
     const floorId = parsePositiveInt(req.query.floor_id);
     const occupancyScope = String(req.query.occupancy_scope || "").trim();
-    const tenancyStatus = String(req.query.tenancy_status || "").trim();
+    const tenancyStatus = String(req.query.status || req.query.tenancy_status || "").trim();
     const tenantType = String(req.query.tenant_type || "").trim();
     const startDate = String(req.query.start_date || "").trim();
     const endDate = String(req.query.end_date || "").trim();
@@ -86,7 +86,7 @@ export const getTenants = async (req, res) => {
       conditions.push("pt.floor_id IS NOT NULL");
     }
     if (tenancyStatus) {
-      conditions.push("pt.tenancy_status = ?");
+      conditions.push("pt.status = ?");
       params.push(tenancyStatus);
     }
     if (tenantType) {
@@ -94,16 +94,18 @@ export const getTenants = async (req, res) => {
       params.push(tenantType);
     }
     if (startDate) {
-      conditions.push("pt.agreement_start_date >= ?");
+      conditions.push("pt.start_date >= ?");
       params.push(startDate);
     }
     if (endDate) {
-      conditions.push("(pt.agreement_end_date IS NOT NULL AND pt.agreement_end_date <= ?)");
+      conditions.push("(pt.end_date IS NOT NULL AND pt.end_date <= ?)");
       params.push(endDate);
     }
     if (search) {
       const like = `%${search}%`;
-      conditions.push("(r.name LIKE ? OR r.mobile LIKE ? OR p.property_number LIKE ?)");
+      conditions.push(
+        "(TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) LIKE ? OR r.mobile LIKE ? OR p.property_number LIKE ?)"
+      );
       params.push(like, like, like);
     }
 
@@ -135,13 +137,16 @@ export const getTenants = async (req, res) => {
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS tenant_name,
         r.mobile AS tenant_mobile,
         r.email AS tenant_email,
-        r.resident_code
+        r.resident_code,
+        TRIM(CONCAT_WS(' ', owr.first_name, NULLIF(owr.last_name, ''))) AS owner_name,
+        owr.mobile AS owner_mobile
        FROM property_tenants pt
        INNER JOIN properties p ON pt.property_id = p.id
        LEFT JOIN property_floors pf ON pt.floor_id = pf.id
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
        INNER JOIN residents r ON pt.resident_id = r.id
+       LEFT JOIN residents owr ON pt.owner_resident_id = owr.id
        ${whereClause}
        ORDER BY pt.created_at DESC, pt.id DESC
        LIMIT ? OFFSET ?`,
@@ -198,13 +203,16 @@ export const getTenantById = async (req, res) => {
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS tenant_name,
         r.mobile AS tenant_mobile,
         r.email AS tenant_email,
-        r.resident_code
+        r.resident_code,
+        TRIM(CONCAT_WS(' ', owr.first_name, NULLIF(owr.last_name, ''))) AS owner_name,
+        owr.mobile AS owner_mobile
        FROM property_tenants pt
        INNER JOIN properties p ON pt.property_id = p.id
        LEFT JOIN property_floors pf ON pt.floor_id = pf.id
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
        INNER JOIN residents r ON pt.resident_id = r.id
+       LEFT JOIN residents owr ON pt.owner_resident_id = owr.id
        WHERE ${conditions.join(" AND ")}
        LIMIT 1`,
       params

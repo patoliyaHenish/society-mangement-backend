@@ -3,6 +3,7 @@ import {
   createSociety,
   deleteSociety,
   getSocieties,
+  getSocietyOptions,
   getSocietyById,
   restoreSociety,
   updateSociety,
@@ -19,6 +20,7 @@ const router = express.Router();
 
 router.use(authenticate);
 
+router.get("/options", getSocietyOptions);
 router.get("/", authorizePermission("societies.view"), getSocieties);
 router.get("/:id", authorizePermission("societies.view"), getSocietyById);
 router.post(

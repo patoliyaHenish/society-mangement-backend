@@ -641,3 +641,101 @@ ALTER TABLE property_tenants
     FOREIGN KEY (society_id, property_id, floor_id)
     REFERENCES property_floors (society_id, property_id, id)
     ON DELETE RESTRICT;
+
+-- 10. Property Occupancy Management
+CREATE TABLE IF NOT EXISTS property_occupants (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  society_id BIGINT UNSIGNED NOT NULL,
+  property_id BIGINT UNSIGNED NOT NULL,
+  floor_id BIGINT UNSIGNED NULL DEFAULT NULL,
+  resident_id BIGINT UNSIGNED NOT NULL,
+  primary_resident_id BIGINT UNSIGNED NULL DEFAULT NULL,
+  occupant_type ENUM('owner', 'tenant', 'owner_family', 'tenant_family', 'other') NOT NULL,
+  start_date DATE NOT NULL,
+  end_date DATE NULL DEFAULT NULL,
+  relationship_to_primary_occupant VARCHAR(100) NULL DEFAULT NULL,
+  remarks TEXT NULL DEFAULT NULL,
+  status ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_pocc_society_property (society_id, property_id),
+  INDEX idx_pocc_property_floor_status (society_id, property_id, floor_id, status),
+  INDEX idx_pocc_resident (society_id, resident_id),
+  INDEX idx_pocc_type_status (occupant_type, status),
+  CONSTRAINT fk_pocc_society
+    FOREIGN KEY (society_id)
+    REFERENCES societies (id)
+    ON DELETE RESTRICT,
+  CONSTRAINT fk_pocc_property
+    FOREIGN KEY (society_id, property_id)
+    REFERENCES properties (society_id, id)
+    ON DELETE RESTRICT,
+  CONSTRAINT fk_pocc_floor
+    FOREIGN KEY (society_id, property_id, floor_id)
+    REFERENCES property_floors (society_id, property_id, id)
+    ON DELETE RESTRICT,
+  CONSTRAINT fk_pocc_resident
+    FOREIGN KEY (society_id, resident_id)
+    REFERENCES residents (society_id, id)
+    ON DELETE RESTRICT,
+  CONSTRAINT fk_pocc_primary_resident
+    FOREIGN KEY (society_id, primary_resident_id)
+    REFERENCES residents (society_id, id)
+    ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS property_occupancy_history (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  society_id BIGINT UNSIGNED NOT NULL,
+  occupancy_id BIGINT UNSIGNED NOT NULL,
+  action VARCHAR(50) NOT NULL,
+  previous_values JSON NULL DEFAULT NULL,
+  new_values JSON NULL DEFAULT NULL,
+  reason VARCHAR(255) NULL DEFAULT NULL,
+  remarks TEXT NULL DEFAULT NULL,
+  performed_by BIGINT UNSIGNED NULL DEFAULT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_poh_society_occupancy (society_id, occupancy_id),
+  INDEX idx_poh_created_at (created_at),
+  CONSTRAINT fk_poh_society
+    FOREIGN KEY (society_id)
+    REFERENCES societies (id)
+    ON DELETE RESTRICT,
+  CONSTRAINT fk_poh_occupancy
+    FOREIGN KEY (occupancy_id)
+    REFERENCES property_occupants (id)
+    ON DELETE CASCADE,
+  CONSTRAINT fk_poh_performed_by
+    FOREIGN KEY (performed_by)
+    REFERENCES users (id)
+    ON DELETE SET NULL
+);
+
+-- 11. Tenants Module Enhancements: termination metadata & status history
+ALTER TABLE property_tenants
+  ADD COLUMN IF NOT EXISTS owner_resident_id BIGINT UNSIGNED NULL DEFAULT NULL AFTER resident_id,
+  ADD COLUMN IF NOT EXISTS termination_date DATE NULL DEFAULT NULL AFTER end_date,
+  ADD COLUMN IF NOT EXISTS termination_reason VARCHAR(255) NULL DEFAULT NULL AFTER termination_date,
+  ADD INDEX IF NOT EXISTS idx_pt_owner_resident (society_id, owner_resident_id);
+
+CREATE TABLE IF NOT EXISTS tenant_status_history (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  previous_status ENUM('active', 'completed', 'terminated', 'inactive') NULL,
+  new_status ENUM('active', 'completed', 'terminated', 'inactive') NOT NULL,
+  effective_date DATE NOT NULL,
+  reason VARCHAR(255) NOT NULL,
+  notes TEXT NULL,
+  changed_by BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_tsh_tenant_id (tenant_id),
+  INDEX idx_tsh_effective_date (effective_date),
+  CONSTRAINT fk_tsh_tenant
+    FOREIGN KEY (tenant_id)
+    REFERENCES property_tenants (id)
+    ON DELETE CASCADE,
+  CONSTRAINT fk_tsh_changed_by
+    FOREIGN KEY (changed_by)
+    REFERENCES users (id)
+    ON DELETE SET NULL
+);

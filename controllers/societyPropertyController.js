@@ -1115,6 +1115,7 @@ export const getSocietyPropertyOptions = async (req, res) => {
   try {
     const societyId = parsePositiveInt(req.query.society_id);
     const structureId = parsePositiveInt(req.query.structure_id);
+    const search = String(req.query.search || req.query.q || "").trim();
     const conditions = ["p.deleted_at IS NULL"];
     const params = [];
 
@@ -1125,6 +1126,10 @@ export const getSocietyPropertyOptions = async (req, res) => {
     if (structureId) {
       conditions.push("p.structure_id = ?");
       params.push(structureId);
+    }
+    if (search) {
+      conditions.push("(p.property_number LIKE ? OR st.name LIKE ?)");
+      params.push(`%${search}%`, `%${search}%`);
     }
 
     const [rows] = await pool.query(

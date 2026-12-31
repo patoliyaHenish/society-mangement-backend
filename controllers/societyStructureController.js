@@ -192,6 +192,11 @@ export const getStructureOptions = async (req, res) => {
       params.push(String(req.query.status).trim());
     }
 
+    if ((req.query.search || req.query.q) && String(req.query.search || req.query.q).trim()) {
+      conditions.push("name LIKE ?");
+      params.push(`%${String(req.query.search || req.query.q).trim()}%`);
+    }
+
     if (req.query.status_updated_at && String(req.query.status_updated_at).trim()) {
       conditions.push("DATE(s.status_updated_at) = ?");
       params.push(String(req.query.status_updated_at).trim());
@@ -302,11 +307,6 @@ export const getSocietyStructures = async (req, res) => {
     if (societyId) {
       conditions.push("s.society_id = ?");
       params.push(societyId);
-    }
-
-    if (req.query.society_code && String(req.query.society_code).trim()) {
-      conditions.push("soc.society_code LIKE ?");
-      params.push(`%${String(req.query.society_code).trim()}%`);
     }
 
     if (req.query.search && String(req.query.search).trim()) {

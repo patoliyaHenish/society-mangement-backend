@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import pool from "../config/db.js";
 
 const parsePositiveInt = (value) => {
@@ -217,10 +218,7 @@ export const getOccupancies = async (req, res) => {
     });
   } catch (error) {
     console.error("getOccupancies error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Failed to fetch occupancy records",
-    });
+    return handleServerError(res, error, "Failed to fetch occupancy records", 500, req);
   }
 };
 
@@ -258,7 +256,7 @@ export const getOccupancySummary = async (req, res) => {
     });
   } catch (error) {
     console.error("getOccupancySummary error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -304,7 +302,7 @@ export const getEligibleOwners = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("getEligibleOwners error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -350,7 +348,7 @@ export const getEligibleTenants = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("getEligibleTenants error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -412,7 +410,7 @@ export const getOccupancyById = async (req, res) => {
     return res.json({ success: true, data: rows[0], history });
   } catch (error) {
     console.error("getOccupancyById error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -451,7 +449,7 @@ export const getOccupancyHistory = async (req, res) => {
     return res.json({ success: true, data: history });
   } catch (error) {
     console.error("getOccupancyHistory error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -700,7 +698,7 @@ export const createOccupancy = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("createOccupancy error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -787,7 +785,7 @@ export const updateOccupancy = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("updateOccupancy error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -851,7 +849,7 @@ export const moveOutOccupant = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("moveOutOccupant error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -938,7 +936,7 @@ export const changeOccupancyStatus = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("changeOccupancyStatus error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }

@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import pool from "../config/db.js";
 import {
   addPropertyFamilyMember,
@@ -138,7 +139,7 @@ export const getFamilyMembers = async (req, res) => {
     });
   } catch (error) {
     console.error("getFamilyMembers error:", error);
-    return res.status(500).json({ message: "Failed to fetch family members" });
+    return handleServerError(res, error, "Failed to fetch family members", 500, req);
   }
 };
 
@@ -194,7 +195,7 @@ export const getFamilyMemberById = async (req, res) => {
     return res.json({ data: rows[0] });
   } catch (error) {
     console.error("getFamilyMemberById error:", error);
-    return res.status(500).json({ message: "Failed to fetch family member details" });
+    return handleServerError(res, error, "Failed to fetch family member details", 500, req);
   }
 };
 

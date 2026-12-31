@@ -108,6 +108,33 @@ export const logAudit = async (
       ]
     );
   } catch (err) {
+    if (
+      err?.code === "ER_NO_REFERENCED_ROW_2" &&
+      societyId &&
+      String(err?.message || "").includes("fk_ral_society")
+    ) {
+      try {
+        await runner.query(
+          `INSERT INTO audit_logs
+            (society_id, entity_type, entity_id, action, old_status, new_status, reason, effective_date, changed_by)
+           VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            entityType,
+            entityId,
+            action,
+            oldStatus || null,
+            newStatus || null,
+            reason ? String(reason).trim() : null,
+            effectiveDate || null,
+            changedBy || null,
+          ]
+        );
+        return;
+      } catch (retryErr) {
+        console.error("logAudit retry error:", retryErr?.message || retryErr);
+        return;
+      }
+    }
     console.error("logAudit error:", err?.message || err);
   }
 };

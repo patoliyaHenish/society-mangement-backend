@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import pool from "../config/db.js";
 import { recordStatusHistory, logAudit } from "../utils/statusHistory.js";
 
@@ -242,10 +243,7 @@ export const getStructureOptions = async (req, res) => {
     });
   } catch (error) {
     console.error("Get structure options error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -264,10 +262,7 @@ export const getSocietyOptions = async (req, res) => {
     });
   } catch (error) {
     console.error("Get society options error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -432,10 +427,7 @@ export const getSocietyStructures = async (req, res) => {
     });
   } catch (error) {
     console.error("Get society structures error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -505,10 +497,7 @@ export const getSocietyStructureById = async (req, res) => {
     });
   } catch (error) {
     console.error("Get society structure by ID error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -595,10 +584,7 @@ export const createSocietyStructure = async (req, res) => {
     });
   } catch (error) {
     console.error("Create society structure error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -811,10 +797,7 @@ export const updateSocietyStructure = async (req, res) => {
     });
   } catch (error) {
     console.error("Update society structure error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -889,10 +872,7 @@ export const updateSocietyStructureStatus = async (req, res) => {
     });
   } catch (error) {
     console.error("Update society structure status error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -979,10 +959,7 @@ export const reorderSocietyStructures = async (req, res) => {
       await connection.rollback();
     }
     console.error("Reorder society structures error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     if (connection) {
       connection.release();
@@ -1094,10 +1071,7 @@ export const deleteSocietyStructure = async (req, res) => {
     });
   } catch (error) {
     console.error("Delete society structure error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1137,6 +1111,6 @@ export const restoreSocietyStructure = async (req, res) => {
     return res.json({ success: true, message: "Society structure restored successfully" });
   } catch (error) {
     console.error("Restore society structure error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };

@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import pool from "../config/db.js";
 
 const parsePositiveInt = (value) => {
@@ -148,7 +149,7 @@ export const getActivityHistory = async (req, res) => {
     });
   } catch (error) {
     console.error("getActivityHistory error:", error);
-    return res.status(500).json({ message: "Failed to fetch activity history" });
+    return handleServerError(res, error, "Failed to fetch activity history", 500, req);
   }
 };
 
@@ -195,6 +196,6 @@ export const getActivityById = async (req, res) => {
     return res.json({ data: rows[0] });
   } catch (error) {
     console.error("getActivityById error:", error);
-    return res.status(500).json({ message: "Failed to fetch activity details" });
+    return handleServerError(res, error, "Failed to fetch activity details", 500, req);
   }
 };

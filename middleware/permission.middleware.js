@@ -1,4 +1,5 @@
 import pool from "../config/db.js";
+import { handleForbiddenError, handleServerError } from "../utils/erroHandler.js";
 
 export const authorizePermission = (permissionName) => {
   return async (req, res, next) => {
@@ -17,10 +18,7 @@ export const authorizePermission = (permissionName) => {
       }
 
       if (!roleId) {
-        return res.status(403).json({
-          success: false,
-          message: "Forbidden: missing role",
-        });
+        return handleForbiddenError(res, "Forbidden: missing role");
       }
 
       const [rows] = await pool.query(
@@ -33,19 +31,12 @@ export const authorizePermission = (permissionName) => {
       );
 
       if (rows.length === 0) {
-        return res.status(403).json({
-          success: false,
-          message: "Forbidden: insufficient permissions",
-        });
+        return handleForbiddenError(res, "Forbidden: insufficient permissions");
       }
 
       next();
     } catch (error) {
-      console.error("Permission check error:", error);
-      return res.status(500).json({
-        success: false,
-        message: "Internal server error",
-      });
+      return handleServerError(res, error, "Internal server error", 500, req);
     }
   };
 };

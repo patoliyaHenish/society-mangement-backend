@@ -1,3 +1,5 @@
+import { handleServerError, handleValidationError } from "../utils/erroHandler.js";
+
 export const validate = (schema) => {
   return async (req, res, next) => {
     try {
@@ -14,16 +16,14 @@ export const validate = (schema) => {
             errors[err.path] = err.message;
           }
         }
-        return res.status(400).json({
-          success: false,
-          message: error.errors?.[0] || "Validation failed",
-          errors,
-        });
+        return handleValidationError(
+          res,
+          error.errors?.[0] || "Validation failed",
+          400,
+          errors
+        );
       }
-      return res.status(500).json({
-        success: false,
-        message: "Internal server error",
-      });
+      return handleServerError(res, error, "Internal server error", 500, req);
     }
   };
 };

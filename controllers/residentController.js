@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import ExcelJS from "exceljs";
 import pool from "../config/db.js";
 import { RESIDENT_STATUSES, recordStatusHistory, logAudit } from "../utils/statusHistory.js";
@@ -364,10 +365,7 @@ export const getResidents = async (req, res) => {
     });
   } catch (error) {
     console.error("Get residents error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -407,10 +405,7 @@ export const getPropertyResidentsOptions = async (req, res) => {
     });
   } catch (error) {
     console.error("Get property residents options error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -467,10 +462,7 @@ export const getResidentById = async (req, res) => {
     });
   } catch (error) {
     console.error("Get resident by ID error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -700,10 +692,7 @@ export const createResident = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("Create resident error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -871,10 +860,7 @@ export const updateResident = async (req, res) => {
     });
   } catch (error) {
     console.error("Update resident error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -980,10 +966,7 @@ export const updateResidentStatus = async (req, res) => {
     });
   } catch (error) {
     console.error("Update resident status error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1077,10 +1060,7 @@ export const assignPropertyOwner = async (req, res) => {
     });
   } catch (error) {
     console.error("Assign property owner error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1219,10 +1199,7 @@ export const assignPropertyTenant = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("Assign property tenant error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -1282,10 +1259,7 @@ export const addPropertyFamilyMember = async (req, res) => {
       });
     }
     console.error("Add family member error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1382,10 +1356,7 @@ export const transferPropertyOwnership = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("Transfer property ownership error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -1466,10 +1437,7 @@ export const renewOrTerminateTenant = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("Tenant action error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -1568,10 +1536,7 @@ export const deleteResident = async (req, res) => {
     });
   } catch (error) {
     console.error("Delete resident error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1673,10 +1638,7 @@ export const searchResidents = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Search residents error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1736,10 +1698,7 @@ export const getResidentRelationships = async (req, res) => {
     });
   } catch (error) {
     console.error("Get resident relationships error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1774,10 +1733,7 @@ export const getResidentActivity = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Get resident activity error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1853,7 +1809,7 @@ export const getResidentProperties = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Get resident properties error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1876,7 +1832,7 @@ export const getResidentOwnerships = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Get resident ownerships error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1907,7 +1863,7 @@ export const updatePropertyOwnership = async (req, res) => {
     return res.json({ success: true, message: "Ownership updated successfully" });
   } catch (error) {
     console.error("Update property ownership error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1943,7 +1899,7 @@ export const endPropertyOwnership = async (req, res) => {
     return res.json({ success: true, message: "Ownership ended successfully" });
   } catch (error) {
     console.error("End property ownership error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1966,7 +1922,7 @@ export const getResidentTenancies = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Get resident tenancies error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -2008,7 +1964,7 @@ export const updatePropertyTenant = async (req, res) => {
     return res.json({ success: true, message: "Tenancy updated successfully" });
   } catch (error) {
     console.error("Update property tenant error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -2047,7 +2003,7 @@ export const changeTenancyStatus = async (req, res) => {
     return res.json({ success: true, message: "Tenancy status updated successfully" });
   } catch (error) {
     console.error("Change tenancy status error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -2074,7 +2030,7 @@ export const getResidentFamilyMembers = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Get resident family members error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -2114,7 +2070,7 @@ export const updatePropertyFamilyMember = async (req, res) => {
     return res.json({ success: true, message: "Family member updated successfully" });
   } catch (error) {
     console.error("Update property family member error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -2153,7 +2109,7 @@ export const changeFamilyMemberStatus = async (req, res) => {
     return res.json({ success: true, message: "Family member status updated successfully" });
   } catch (error) {
     console.error("Change family member status error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -2559,7 +2515,7 @@ export const exportResidents = async (req, res) => {
     return res.end();
   } catch (error) {
     console.error("Export residents error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -2637,7 +2593,7 @@ export const importResidents = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("Import residents error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -2693,7 +2649,7 @@ export const checkDuplicateResident = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Check duplicate resident error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -2733,7 +2689,7 @@ export const restoreResident = async (req, res) => {
     return res.json({ success: true, message: "Resident restored successfully" });
   } catch (error) {
     console.error("Restore resident error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -2761,6 +2717,6 @@ export const getResidentOptions = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Get resident options error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };

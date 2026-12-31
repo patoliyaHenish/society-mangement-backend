@@ -1,109 +1,157 @@
-export const handleValidationError = (res, message = "Validation error", statusCode = 400, errors = []) => {
-    if (!res || typeof res.status !== "function") {
-        const err = new Error(message);
-        err.statusCode = statusCode;
-        err.errors = errors;
-        throw err;
-    }
+import { logApiError } from "./apiErrorLogger.js";
 
-    return res.status(statusCode).json({
-        success: false,
-        message,
-        errors,
-    });
+const buildError = (message, statusCode, extra = {}) => {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  Object.assign(err, extra);
+  return err;
 };
 
-export const handleAuthError = (res, message = "Authentication failed", statusCode = 401) => {
-    if (!res || typeof res.status !== "function") {
-        const err = new Error(message);
-        err.statusCode = statusCode;
-        throw err;
-    }
-
-    return res.status(statusCode).json({
-        success: false,
-        message,
-    });
+const isDbConnectionError = (error) => {
+  if (!error) return false;
+  const code = String(error?.code || "");
+  const msg = String(error?.message || error || "").toLowerCase();
+  return (
+    code === "ECONNREFUSED" ||
+    code === "ETIMEDOUT" ||
+    code === "PROTOCOL_CONNECTION_LOST" ||
+    code === "ENOTFOUND" ||
+    msg.includes("econnrefused") ||
+    msg.includes("connect etimedout") ||
+    msg.includes("connection lost")
+  );
 };
 
-export const handleNotFoundError = (res, message = "Resource not found", statusCode = 404) => {
-    if (!res || typeof res.status !== "function") {
-        const err = new Error(message);
-        err.statusCode = statusCode;
-        throw err;
-    }
-
-    return res.status(statusCode).json({
-        success: false,
-        message,
-    });
+export const handleValidationError = (
+  res,
+  message = "Validation error",
+  statusCode = 400,
+  errors = []
+) => {
+  if (!res || typeof res.status !== "function") {
+    throw buildError(message, statusCode, { errors });
+  }
+  return res.status(statusCode).json({
+    success: false,
+    message,
+    errors,
+  });
 };
 
-import { logFailedEvent } from './logger.js';
-
-/**
- * Checks if an error is a Prisma database connection error.
- * These errors should never be exposed to the client directly.
- */
-const isPrismaConnectionError = (error) => {
-    if (!error) return false;
-    const msg = String(error?.message || error || '').toLowerCase();
-    return (
-        msg.includes('can\'t reach database server') ||
-        msg.includes('connect etimedout') ||
-        msg.includes('econnrefused') ||
-        msg.includes('getaddrinfo') ||
-        msg.includes('database server') ||
-        msg.includes('prisma') && msg.includes('connect') ||
-        error?.code === 'P1001' || // Prisma: can't reach database server
-        error?.code === 'P1002' || // Prisma: timed out
-        error?.code === 'P1017'    // Prisma: server closed connection
-    );
+export const handleAuthError = (
+  res,
+  message = "Authentication failed",
+  statusCode = 401
+) => {
+  if (!res || typeof res.status !== "function") {
+    throw buildError(message, statusCode);
+  }
+  return res.status(statusCode).json({
+    success: false,
+    message,
+  });
 };
 
-export const handleServerError = (res, error, message = "Internal server error", statusCode = 500, req = null) => {
-    if (!res || typeof res.status !== "function") {
-        const err = new Error(message);
-        err.statusCode = statusCode;
-        err.originalError = error;
-        throw err;
-    }
+export const handleForbiddenError = (
+  res,
+  message = "You do not have permission to perform this action.",
+  statusCode = 403
+) => {
+  if (!res || typeof res.status !== "function") {
+    throw buildError(message, statusCode);
+  }
+  return res.status(statusCode).json({
+    success: false,
+    message,
+  });
+};
 
-    // Log the error to the database (safe — won't crash if DB is down)
-    try {
-        logFailedEvent({
-            type: 'api_error',
-            details: {
-                message,
-                error: error?.message || error,
-                stack: error?.stack,
-                path: req?.originalUrl || req?.url,
-                method: req?.method,
-                params: req?.params,
-                query: req?.query
-            },
-            userId: req?.user?.userId || req?.user?.user_id,
-            ip: req?.ip,
-            apiUrl: req?.originalUrl || req?.url
-        });
-    } catch (logErr) {
-        // Silently handle — if logging itself fails (e.g. DB is down), don't compound the error
-        console.error("[handleServerError] Failed to log error event:", logErr?.message || logErr);
-    }
+export const handleNotFoundError = (
+  res,
+  message = "Resource not found",
+  statusCode = 404
+) => {
+  if (!res || typeof res.status !== "function") {
+    throw buildError(message, statusCode);
+  }
+  return res.status(statusCode).json({
+    success: false,
+    message,
+  });
+};
 
-    // Mask Prisma connection errors: never expose raw DB connection details
-    if (isPrismaConnectionError(error)) {
-        console.error('[DB_CONNECTION_ERROR]', error?.message || error);
-        return res.status(503).json({
-            success: false,
-            message: 'Service temporarily unavailable. Database connection is being restored.',
-            error: 'Database connection is not available. Please try again in a few moments.',
-        });
-    }
+export const handleConflictError = (
+  res,
+  message = "Resource already exists",
+  statusCode = 409
+) => {
+  if (!res || typeof res.status !== "function") {
+    throw buildError(message, statusCode);
+  }
+  return res.status(statusCode).json({
+    success: false,
+    message,
+  });
+};
 
-    return res.status(statusCode).json({
-        success: false,
-        message,
-        error: process.env.NODE_ENV === 'development' ? (error?.message || error) : message,
-    });
+export const handleServerError = (
+  res,
+  error,
+  message = "Internal server error",
+  statusCode = 500,
+  req = null
+) => {
+  if (!res || typeof res.status !== "function") {
+    throw buildError(message, statusCode, { originalError: error });
+  }
+
+  let resolvedStatus = statusCode;
+  let resolvedMessage = message;
+  let errorType = "server_error";
+
+  if (isDbConnectionError(error)) {
+    resolvedStatus = 503;
+    resolvedMessage =
+      "Service temporarily unavailable. Database connection is being restored.";
+    errorType = "db_connection_error";
+  } else if (error?.code === "ER_DUP_ENTRY") {
+    resolvedStatus = 409;
+    resolvedMessage = message !== "Internal server error" ? message : "Duplicate entry already exists.";
+    errorType = "duplicate_entry";
+  } else if (error?.code === "ER_NO_REFERENCED_ROW_2") {
+    resolvedStatus = 400;
+    resolvedMessage = message !== "Internal server error" ? message : "Referenced record does not exist.";
+    errorType = "foreign_key_error";
+  } else if (error?.code === "ER_ROW_IS_REFERENCED_2") {
+    resolvedStatus = 409;
+    resolvedMessage =
+      message !== "Internal server error"
+        ? message
+        : "Cannot delete record because it is referenced by other records.";
+    errorType = "foreign_key_constraint";
+  } else if (error?.name === "ValidationError") {
+    resolvedStatus = 400;
+    resolvedMessage = error.message || "Validation error";
+    errorType = "validation_error";
+  } else if (error?.name === "JsonWebTokenError" || error?.name === "TokenExpiredError") {
+    resolvedStatus = 401;
+    resolvedMessage = error.name === "TokenExpiredError" ? "Token expired." : "Invalid token.";
+    errorType = "auth_error";
+  }
+
+  logApiError({
+    errorType,
+    statusCode: resolvedStatus,
+    message: resolvedMessage,
+    error,
+    req,
+  });
+
+  return res.status(resolvedStatus).json({
+    success: false,
+    message: resolvedMessage,
+    ...(process.env.NODE_ENV === "development"
+      ? { error: error?.message || error }
+      : {}),
+  });
 };

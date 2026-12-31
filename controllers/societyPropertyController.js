@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import pool from "../config/db.js";
 import { recordStatusHistory, logAudit } from "../utils/statusHistory.js";
 
@@ -140,10 +141,7 @@ export const getPropertyFloorsByPropertyId = async (req, res) => {
     });
   } catch (error) {
     console.error("Get property floors error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -457,10 +455,7 @@ export const getSocietyProperties = async (req, res) => {
     });
   } catch (error) {
     console.error("Get society properties error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -535,10 +530,7 @@ export const getSocietyPropertyById = async (req, res) => {
     });
   } catch (error) {
     console.error("Get society property by ID error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -676,10 +668,7 @@ export const createSocietyProperty = async (req, res) => {
     });
   } catch (error) {
     console.error("Create society property error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -892,10 +881,7 @@ export const updateSocietyProperty = async (req, res) => {
     });
   } catch (error) {
     console.error("Update society property error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -978,10 +964,7 @@ export const updateSocietyPropertyStatus = async (req, res) => {
     });
   } catch (error) {
     console.error("Update society property status error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1064,10 +1047,7 @@ export const deleteSocietyProperty = async (req, res) => {
     });
   } catch (error) {
     console.error("Delete society property error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1107,7 +1087,7 @@ export const restoreSocietyProperty = async (req, res) => {
     return res.json({ success: true, message: "Property restored successfully" });
   } catch (error) {
     console.error("Restore society property error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -1145,6 +1125,6 @@ export const getSocietyPropertyOptions = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("Get society property options error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };

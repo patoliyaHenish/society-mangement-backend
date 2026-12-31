@@ -739,3 +739,24 @@ CREATE TABLE IF NOT EXISTS tenant_status_history (
     REFERENCES users (id)
     ON DELETE SET NULL
 );
+
+-- API Error Logs
+CREATE TABLE IF NOT EXISTS api_error (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  error_type VARCHAR(60) NOT NULL DEFAULT 'server_error',
+  status_code INT NOT NULL DEFAULT 500,
+  message VARCHAR(500) NULL,
+  error_message TEXT NULL,
+  error_stack TEXT NULL,
+  method VARCHAR(16) NULL,
+  api_url VARCHAR(500) NULL,
+  user_id BIGINT UNSIGNED NULL,
+  ip_address VARCHAR(64) NULL,
+  params JSON NULL,
+  query JSON NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  INDEX idx_api_error_type (error_type),
+  INDEX idx_api_error_created_at (created_at),
+  INDEX idx_api_error_user_id (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

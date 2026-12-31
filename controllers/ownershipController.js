@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import pool from "../config/db.js";
 import { logAudit } from "../utils/statusHistory.js";
 import { deleteFileFromS3, updateFileInS3, uploadFileToS3 } from "../utils/s3.js";
@@ -221,7 +222,7 @@ export const getOwnerships = async (req, res) => {
     });
   } catch (error) {
     console.error("getOwnerships error:", error);
-    return res.status(500).json({ message: "Failed to fetch ownership records" });
+    return handleServerError(res, error, "Failed to fetch ownership records", 500, req);
   }
 };
 
@@ -331,7 +332,7 @@ export const getOwnershipById = async (req, res) => {
     return res.json({ data: record, history, statusHistory });
   } catch (error) {
     console.error("getOwnershipById error:", error);
-    return res.status(500).json({ message: "Failed to fetch ownership details" });
+    return handleServerError(res, error, "Failed to fetch ownership details", 500, req);
   }
 };
 
@@ -390,7 +391,7 @@ export const getPropertyOwnershipHistory = async (req, res) => {
     });
   } catch (error) {
     console.error("getPropertyOwnershipHistory error:", error);
-    return res.status(500).json({ message: "Failed to fetch property ownership history" });
+    return handleServerError(res, error, "Failed to fetch property ownership history", 500, req);
   }
 };
 
@@ -429,7 +430,7 @@ export const getOwnershipStatusHistory = async (req, res) => {
     return res.json({ success: true, data: rows });
   } catch (error) {
     console.error("getOwnershipStatusHistory error:", error);
-    return res.status(500).json({ message: "Failed to fetch ownership status history" });
+    return handleServerError(res, error, "Failed to fetch ownership status history", 500, req);
   }
 };
 
@@ -714,7 +715,7 @@ export const createOwnership = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("createOwnership error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -1012,7 +1013,7 @@ export const updateOwnership = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("updateOwnership error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -1172,7 +1173,7 @@ export const changeOwnershipStatus = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("changeOwnershipStatus error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }
@@ -1222,7 +1223,7 @@ export const downloadOwnershipDocument = async (req, res) => {
     return res.send(buffer);
   } catch (error) {
     console.error("downloadOwnershipDocument error:", error);
-    return res.status(500).json({ message: "Failed to download ownership document" });
+    return handleServerError(res, error, "Failed to download ownership document", 500, req);
   }
 };
 
@@ -1270,7 +1271,7 @@ export const deleteOwnership = async (req, res) => {
     return res.json({ message: "Ownership record deleted" });
   } catch (error) {
     console.error("deleteOwnership error:", error);
-    return res.status(500).json({ message: "Failed to delete ownership record" });
+    return handleServerError(res, error, "Failed to delete ownership record", 500, req);
   }
 };
 
@@ -1478,7 +1479,7 @@ export const transferPropertyOwnership = async (req, res) => {
   } catch (error) {
     await conn.rollback();
     console.error("transferPropertyOwnership error:", error);
-    return res.status(500).json({ success: false, message: "Internal server error" });
+    return handleServerError(res, error, "Internal server error", 500, req);
   } finally {
     conn.release();
   }

@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import bcrypt from "bcryptjs";
 import pool from "../config/db.js";
 import { recordStatusHistory } from "../utils/statusHistory.js";
@@ -82,10 +83,7 @@ export const createResidentOwner = async (req, res) => {
         message: "Email or mobile already exists",
       });
     }
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -152,10 +150,7 @@ export const updateResidentOwner = async (req, res) => {
         message: "Email or mobile already exists",
       });
     }
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 

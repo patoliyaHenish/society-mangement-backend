@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import pool from "../config/db.js";
 import {
   assignPropertyTenant,
@@ -164,7 +165,7 @@ export const getTenants = async (req, res) => {
     });
   } catch (error) {
     console.error("getTenants error:", error);
-    return res.status(500).json({ message: "Failed to fetch tenant records" });
+    return handleServerError(res, error, "Failed to fetch tenant records", 500, req);
   }
 };
 
@@ -243,7 +244,7 @@ export const getTenantById = async (req, res) => {
     return res.json({ data: record, history });
   } catch (error) {
     console.error("getTenantById error:", error);
-    return res.status(500).json({ message: "Failed to fetch tenant details" });
+    return handleServerError(res, error, "Failed to fetch tenant details", 500, req);
   }
 };
 

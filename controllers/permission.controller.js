@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import pool from "../config/db.js";
 
 export const getPermissions = async (_req, res) => {
@@ -12,9 +13,6 @@ export const getPermissions = async (_req, res) => {
     });
   } catch (error) {
     console.error("Get permissions error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };

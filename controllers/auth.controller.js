@@ -1,3 +1,4 @@
+import { handleServerError } from "../utils/erroHandler.js";
 import bcrypt from "bcryptjs";
 import pool from "../config/db.js";
 import { updateFileInS3 } from "../utils/s3.js";
@@ -70,10 +71,7 @@ export const login = async (req, res) => {
     });
   } catch (error) {
     console.error("Login error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -199,10 +197,7 @@ export const changePassword = async (req, res) => {
     });
   } catch (error) {
     console.error("Change password error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };
 
@@ -286,9 +281,6 @@ export const updateProfile = async (req, res) => {
     });
   } catch (error) {
     console.error("Update profile error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-    });
+    return handleServerError(res, error, "Internal server error", 500, req);
   }
 };

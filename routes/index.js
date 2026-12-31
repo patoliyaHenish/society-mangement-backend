@@ -11,6 +11,7 @@ import tenantRoutes from "./tenantRoutes.js";
 import familyMemberRoutes from "./familyMemberRoutes.js";
 import occupancyRoutes from "./occupancyRoutes.js";
 import activityHistoryRoutes from "./activityHistoryRoutes.js";
+import apiErrorRoutes from "./apiErrorRoutes.js";
 
 const router = express.Router();
 
@@ -26,5 +27,6 @@ router.use("/tenants", tenantRoutes);
 router.use("/family-members", familyMemberRoutes);
 router.use("/occupancies", occupancyRoutes);
 router.use("/activity-history", activityHistoryRoutes);
+router.use("/api-errors", apiErrorRoutes);
 
 export default router;

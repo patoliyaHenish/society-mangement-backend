@@ -54,6 +54,8 @@ export const getSocieties = async (req, res) => {
       ["admin_name", "a.name"],
       ["admin_email", "a.email"],
       ["admin_mobile", "a.mobile"],
+      ["created_by", "u.name"],
+      ["updated_by", "uu.name"],
       ["status_updated_by", "su.name"],
       ["deleted_by", "du.name"],
     ];
@@ -105,6 +107,8 @@ export const getSocieties = async (req, res) => {
     const [countRows] = await pool.query(
       `SELECT COUNT(*) AS total
        FROM societies s
+       LEFT JOIN users u ON s.created_by = u.id
+       LEFT JOIN users uu ON s.updated_by = uu.id
        LEFT JOIN users du ON s.deleted_by = du.id
        LEFT JOIN users su ON s.status_updated_by = su.id
        LEFT JOIN roles ar ON ar.roleName = 'resident_owner'
@@ -115,13 +119,14 @@ export const getSocieties = async (req, res) => {
     const total = countRows[0]?.total || 0;
 
     const [rows] = await pool.query(
-      `SELECT s.*, u.name AS created_by_name, du.name AS deleted_by_name, su.name AS status_updated_by_name,
+      `SELECT s.*, u.name AS created_by_name, uu.name AS updated_by_name, du.name AS deleted_by_name, su.name AS status_updated_by_name,
               a.id AS admin_id, a.name AS admin_name, a.email AS admin_email,
               a.mobile AS admin_mobile, a.status AS admin_status,
               a.status_updated_at AS admin_status_updated_at,
               a.created_at AS admin_created_at, a.updated_at AS admin_updated_at
        FROM societies s
        LEFT JOIN users u ON s.created_by = u.id
+       LEFT JOIN users uu ON s.updated_by = uu.id
        LEFT JOIN users du ON s.deleted_by = du.id
        LEFT JOIN users su ON s.status_updated_by = su.id
        LEFT JOIN roles ar ON ar.roleName = 'resident_owner'
@@ -374,7 +379,8 @@ export const updateSociety = async (req, res) => {
         status = COALESCE(?, status),
         theme_color = COALESCE(?, theme_color),
         status_updated_at = ${statusChanged ? "CURRENT_TIMESTAMP" : "status_updated_at"},
-        status_updated_by = ${statusChanged ? "?" : "status_updated_by"}
+        status_updated_by = ${statusChanged ? "?" : "status_updated_by"},
+        updated_by = ?
       WHERE id = ? AND deleted_at IS NULL`,
       [
         society_code ?? null,
@@ -393,6 +399,7 @@ export const updateSociety = async (req, res) => {
         status ?? null,
         theme_color ?? null,
         ...(statusChanged ? [req.user?.userId ?? req.user?.id ?? null] : []),
+        req.user?.userId ?? req.user?.id ?? null,
         id,
       ]
     );

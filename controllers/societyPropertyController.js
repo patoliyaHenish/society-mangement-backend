@@ -267,6 +267,18 @@ export const getSocietyProperties = async (req, res) => {
       );
       params.push(`%${String(req.query.status_updated_by).trim()}%`);
     }
+    if (req.query.created_by && String(req.query.created_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users cu WHERE cu.id = p.created_by AND cu.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.created_by).trim()}%`);
+    }
+    if (req.query.updated_by && String(req.query.updated_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users uu WHERE uu.id = p.updated_by AND uu.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.updated_by).trim()}%`);
+    }
     if (req.query.deleted_by && String(req.query.deleted_by).trim()) {
       conditions.push(
         "EXISTS (SELECT 1 FROM users du WHERE du.id = p.deleted_by AND du.name LIKE ?)"
@@ -407,12 +419,16 @@ export const getSocietyProperties = async (req, res) => {
               p.property_number, p.property_type, p.bhk_type, p.area, p.area_unit,
               p.property_status, p.hold_reason, p.hold_at,
               p.notes, p.status_updated_at, p.status_updated_by, su.name AS status_updated_by_name,
+              p.created_by, cu.name AS created_by_name,
+              p.updated_by, uu.name AS updated_by_name,
               p.deleted_at, p.deleted_by, du.name AS deleted_by_name,
               p.created_at, p.updated_at
        FROM properties p
        LEFT JOIN societies soc ON p.society_id = soc.id
        LEFT JOIN society_structures st ON p.structure_id = st.id
        LEFT JOIN users su ON p.status_updated_by = su.id
+       LEFT JOIN users cu ON p.created_by = cu.id
+       LEFT JOIN users uu ON p.updated_by = uu.id
        LEFT JOIN users du ON p.deleted_by = du.id
        WHERE ${whereClause}
        ORDER BY ${sortCol} ${sortDir}
@@ -483,11 +499,15 @@ export const getSocietyPropertyById = async (req, res) => {
         ? await pool.query(
             `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
                     st.name AS structure_name, st.structure_type,
-                    su.name AS status_updated_by_name
+                    su.name AS status_updated_by_name,
+                    cu.name AS created_by_name,
+                    uu.name AS updated_by_name
              FROM properties p
              LEFT JOIN societies soc ON p.society_id = soc.id
              LEFT JOIN society_structures st ON p.structure_id = st.id
              LEFT JOIN users su ON p.status_updated_by = su.id
+             LEFT JOIN users cu ON p.created_by = cu.id
+             LEFT JOIN users uu ON p.updated_by = uu.id
              WHERE p.id = ?
              LIMIT 1`,
             [propertyId]
@@ -495,11 +515,15 @@ export const getSocietyPropertyById = async (req, res) => {
         : await pool.query(
             `SELECT p.*, soc.name AS society_name, soc.society_code, soc.theme_color AS society_theme_color,
                     st.name AS structure_name, st.structure_type,
-                    su.name AS status_updated_by_name
+                    su.name AS status_updated_by_name,
+                    cu.name AS created_by_name,
+                    uu.name AS updated_by_name
              FROM properties p
              LEFT JOIN societies soc ON p.society_id = soc.id
              LEFT JOIN society_structures st ON p.structure_id = st.id
              LEFT JOIN users su ON p.status_updated_by = su.id
+             LEFT JOIN users cu ON p.created_by = cu.id
+             LEFT JOIN users uu ON p.updated_by = uu.id
              WHERE p.id = ? AND p.society_id = ?
              LIMIT 1`,
             [propertyId, societyId]
@@ -610,8 +634,8 @@ export const createSocietyProperty = async (req, res) => {
 
       const [result] = await conn.query(
         `INSERT INTO properties
-         (society_id, structure_id, property_number, property_type, bhk_type, area, area_unit, property_status, hold_reason, hold_at, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${isHold ? "NOW()" : "NULL"}, ?)`,
+         (society_id, structure_id, property_number, property_type, bhk_type, area, area_unit, property_status, hold_reason, hold_at, notes, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${isHold ? "NOW()" : "NULL"}, ?, ?)`,
         [
           societyId,
           finalStructureId,
@@ -623,6 +647,7 @@ export const createSocietyProperty = async (req, res) => {
           property_status,
           finalHoldReason,
           notes ? notes.trim() : null,
+          req.user?.userId ?? req.user?.id ?? null,
         ]
       );
       insertedId = result.insertId;
@@ -809,7 +834,7 @@ export const updateSocietyProperty = async (req, res) => {
         `UPDATE properties
          SET society_id = ?, structure_id = ?, property_number = ?, property_type = ?,
              bhk_type = ?, area = ?, area_unit = ?,
-             property_status = ?, ${holdReasonSql} ${holdAtSql}, notes = ?
+             property_status = ?, ${holdReasonSql} ${holdAtSql}, notes = ?, updated_by = ?
          WHERE id = ?`,
         [
           targetSocietyId,
@@ -822,6 +847,7 @@ export const updateSocietyProperty = async (req, res) => {
           nextStatus,
           finalHoldReason,
           nextNotes,
+          req.user?.userId ?? req.user?.id ?? null,
           propertyId,
         ]
       );

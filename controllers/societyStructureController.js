@@ -208,6 +208,18 @@ export const getStructureOptions = async (req, res) => {
       );
       params.push(`%${String(req.query.status_updated_by).trim()}%`);
     }
+    if (req.query.created_by && String(req.query.created_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users cu WHERE cu.id = s.created_by AND cu.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.created_by).trim()}%`);
+    }
+    if (req.query.updated_by && String(req.query.updated_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users uu WHERE uu.id = s.updated_by AND uu.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.updated_by).trim()}%`);
+    }
     const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
 
     const [rows] = await pool.query(
@@ -366,6 +378,18 @@ export const getSocietyStructures = async (req, res) => {
       );
       params.push(`%${String(req.query.status_updated_by).trim()}%`);
     }
+    if (req.query.created_by && String(req.query.created_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users cu WHERE cu.id = s.created_by AND cu.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.created_by).trim()}%`);
+    }
+    if (req.query.updated_by && String(req.query.updated_by).trim()) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users uu WHERE uu.id = s.updated_by AND uu.name LIKE ?)"
+      );
+      params.push(`%${String(req.query.updated_by).trim()}%`);
+    }
     const whereClause = conditions.length > 0 ? conditions.join(" AND ") : "1=1";
 
     const [countRows] = await pool.query(
@@ -379,12 +403,14 @@ export const getSocietyStructures = async (req, res) => {
 
     if (isFlat) {
       const [rows] = await pool.query(
-        `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.status_updated_by, su.name AS status_updated_by_name, s.created_at, s.updated_at, s.deleted_at, s.deleted_by, du.name AS deleted_by_name
+        `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.status_updated_by, su.name AS status_updated_by_name, s.created_by, cu.name AS created_by_name, s.updated_by, uu.name AS updated_by_name, s.created_at, s.updated_at, s.deleted_at, s.deleted_by, du.name AS deleted_by_name
          FROM society_structures s
          LEFT JOIN societies soc ON s.society_id = soc.id
          LEFT JOIN society_structures p ON s.parent_id = p.id
          LEFT JOIN users du ON s.deleted_by = du.id
          LEFT JOIN users su ON s.status_updated_by = su.id
+         LEFT JOIN users cu ON s.created_by = cu.id
+         LEFT JOIN users uu ON s.updated_by = uu.id
          WHERE ${whereClause}
          ORDER BY s.display_order ASC, s.id ASC
          LIMIT ? OFFSET ?`,
@@ -404,12 +430,14 @@ export const getSocietyStructures = async (req, res) => {
     }
 
     const [rows] = await pool.query(
-      `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.status_updated_by, su.name AS status_updated_by_name, s.created_at, s.updated_at, s.deleted_at, s.deleted_by, du.name AS deleted_by_name
+      `SELECT s.id, s.society_id, soc.name AS society_name, soc.society_code AS society_code, soc.theme_color AS society_theme_color, s.parent_id, p.name AS parent_name, s.name, s.structure_type, s.display_order, s.status, s.status_updated_at, s.status_updated_by, su.name AS status_updated_by_name, s.created_by, cu.name AS created_by_name, s.updated_by, uu.name AS updated_by_name, s.created_at, s.updated_at, s.deleted_at, s.deleted_by, du.name AS deleted_by_name
        FROM society_structures s
        LEFT JOIN societies soc ON s.society_id = soc.id
        LEFT JOIN society_structures p ON s.parent_id = p.id
        LEFT JOIN users du ON s.deleted_by = du.id
        LEFT JOIN users su ON s.status_updated_by = su.id
+       LEFT JOIN users cu ON s.created_by = cu.id
+       LEFT JOIN users uu ON s.updated_by = uu.id
        WHERE ${whereClause}
        ORDER BY s.display_order ASC, s.id ASC`,
       params
@@ -564,9 +592,17 @@ export const createSocietyStructure = async (req, res) => {
 
     const [result] = await pool.query(
       `INSERT INTO society_structures
-       (society_id, parent_id, name, structure_type, display_order, status)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [societyId, parent_id, name.trim(), structure_type, display_order, status]
+       (society_id, parent_id, name, structure_type, display_order, status, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        societyId,
+        parent_id,
+        name.trim(),
+        structure_type,
+        display_order,
+        status,
+        req.user?.userId ?? req.user?.id ?? null,
+      ]
     );
 
     const [createdRows] = await pool.query(
@@ -737,7 +773,7 @@ export const updateSocietyStructure = async (req, res) => {
 
       await connection.query(
         `UPDATE society_structures
-         SET society_id = ?, name = ?, structure_type = ?, parent_id = ?, display_order = ?, status = ?, status_updated_at = ${nextStatus !== existing.status ? "CURRENT_TIMESTAMP" : "status_updated_at"}, status_updated_by = ${nextStatus !== existing.status ? "?" : "status_updated_by"}
+         SET society_id = ?, name = ?, structure_type = ?, parent_id = ?, display_order = ?, status = ?, status_updated_at = ${nextStatus !== existing.status ? "CURRENT_TIMESTAMP" : "status_updated_at"}, status_updated_by = ${nextStatus !== existing.status ? "?" : "status_updated_by"}, updated_by = ?
          WHERE id = ?`,
         [
           effectiveSocietyId,
@@ -747,6 +783,7 @@ export const updateSocietyStructure = async (req, res) => {
           nextDisplayOrder,
           nextStatus,
           ...(nextStatus !== existing.status ? [req.user?.userId ?? req.user?.id ?? null] : []),
+          req.user?.userId ?? req.user?.id ?? null,
           structureId,
         ]
       );

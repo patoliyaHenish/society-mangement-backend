@@ -69,6 +69,8 @@ export const getOwnerships = async (req, res) => {
     const notes = String(req.query.notes || "").trim();
     const createdAt = String(req.query.created_at || "").trim();
     const updatedAt = String(req.query.updated_at || "").trim();
+    const createdBy = String(req.query.created_by || "").trim();
+    const updatedBy = String(req.query.updated_by || "").trim();
 
     const conditions = ["1=1"];
     const params = [];
@@ -134,6 +136,18 @@ export const getOwnerships = async (req, res) => {
       conditions.push("DATE(po.updated_at) = ?");
       params.push(updatedAt);
     }
+    if (createdBy) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users cu WHERE cu.id = po.created_by AND cu.name LIKE ?)"
+      );
+      params.push(`%${createdBy}%`);
+    }
+    if (updatedBy) {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM users uu WHERE uu.id = po.updated_by AND uu.name LIKE ?)"
+      );
+      params.push(`%${updatedBy}%`);
+    }
     if (ownerName) {
       conditions.push("TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) LIKE ?");
       params.push(`%${ownerName}%`);
@@ -195,6 +209,8 @@ export const getOwnerships = async (req, res) => {
         ss.name AS structure_name,
         s.name AS society_name,
         s.theme_color AS society_color,
+        cu.name AS created_by_name,
+        uu.name AS updated_by_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS resident_name,
         r.mobile AS resident_mobile,
         r.email AS resident_email,
@@ -204,6 +220,8 @@ export const getOwnerships = async (req, res) => {
        LEFT JOIN property_floors pf ON po.floor_id = pf.id
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
+       LEFT JOIN users cu ON po.created_by = cu.id
+       LEFT JOIN users uu ON po.updated_by = uu.id
        INNER JOIN residents r ON po.resident_id = r.id
        LEFT JOIN users du ON po.document_uploaded_by = du.id
        ${whereClause}
@@ -261,6 +279,8 @@ export const getOwnershipById = async (req, res) => {
         ss.name AS structure_name,
         s.name AS society_name,
         s.theme_color AS society_color,
+        cu.name AS created_by_name,
+        uu.name AS updated_by_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS resident_name,
         r.mobile AS resident_mobile,
         r.email AS resident_email,
@@ -270,6 +290,8 @@ export const getOwnershipById = async (req, res) => {
        LEFT JOIN property_floors pf ON po.floor_id = pf.id
        LEFT JOIN society_structures ss ON p.structure_id = ss.id
        LEFT JOIN societies s ON p.society_id = s.id
+       LEFT JOIN users cu ON po.created_by = cu.id
+       LEFT JOIN users uu ON po.updated_by = uu.id
        LEFT JOIN users du ON po.document_uploaded_by = du.id
        INNER JOIN residents r ON po.resident_id = r.id
        WHERE ${conditions.join(" AND ")}
@@ -657,8 +679,8 @@ export const createOwnership = async (req, res) => {
 
     const [result] = await conn.query(
       `INSERT INTO property_owners
-       (society_id, property_id, floor_id, resident_id, ownership_type, ownership_percentage, start_date, end_date, status, notes, document_number, registration_date, document_url, document_name, document_size, document_uploaded_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (society_id, property_id, floor_id, resident_id, ownership_type, ownership_percentage, start_date, end_date, status, notes, document_number, registration_date, document_url, document_name, document_size, document_uploaded_by, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         societyId,
         propertyId,
@@ -676,6 +698,7 @@ export const createOwnership = async (req, res) => {
         documentName,
         documentSize,
         documentUploadedBy,
+        req.user?.userId ?? req.user?.id ?? null,
       ]
     );
 
@@ -971,7 +994,8 @@ export const updateOwnership = async (req, res) => {
         document_url = ?,
         document_name = ?,
         document_size = ?,
-        document_uploaded_by = ?
+        document_uploaded_by = ?,
+        updated_by = ?
        WHERE id = ?`,
       [
         nextPropertyId,
@@ -987,6 +1011,7 @@ export const updateOwnership = async (req, res) => {
         nextDocName,
         nextDocSize,
         nextDocUploadedBy,
+        req.user?.userId ?? req.user?.id ?? null,
         id,
       ]
     );

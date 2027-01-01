@@ -107,6 +107,10 @@ export const getResidents = async (req, res) => {
         r.status_reason,
         r.status,
         r.status_updated_at,
+        r.created_by,
+        (SELECT cu.name FROM users cu WHERE cu.id = r.created_by LIMIT 1) AS created_by_name,
+        r.updated_by,
+        (SELECT uu.name FROM users uu WHERE uu.id = r.updated_by LIMIT 1) AS updated_by_name,
         r.created_at,
         r.updated_at,
         r.deleted_at,
@@ -147,6 +151,10 @@ export const getResidents = async (req, res) => {
         r.status_reason,
         r.status,
         r.status_updated_at,
+        r.created_by,
+        (SELECT cu.name FROM users cu WHERE cu.id = r.created_by LIMIT 1) AS created_by_name,
+        r.updated_by,
+        (SELECT uu.name FROM users uu WHERE uu.id = r.updated_by LIMIT 1) AS updated_by_name,
         r.created_at,
         r.updated_at,
         r.deleted_at,
@@ -187,6 +195,10 @@ export const getResidents = async (req, res) => {
         r.status_reason,
         r.status,
         r.status_updated_at,
+        r.created_by,
+        (SELECT cu.name FROM users cu WHERE cu.id = r.created_by LIMIT 1) AS created_by_name,
+        r.updated_by,
+        (SELECT uu.name FROM users uu WHERE uu.id = r.updated_by LIMIT 1) AS updated_by_name,
         r.created_at,
         r.updated_at,
         r.deleted_at,
@@ -227,6 +239,10 @@ export const getResidents = async (req, res) => {
         r.status_reason,
         r.status,
         r.status_updated_at,
+        r.created_by,
+        (SELECT cu.name FROM users cu WHERE cu.id = r.created_by LIMIT 1) AS created_by_name,
+        r.updated_by,
+        (SELECT uu.name FROM users uu WHERE uu.id = r.updated_by LIMIT 1) AS updated_by_name,
         r.created_at,
         r.updated_at,
         r.deleted_at,
@@ -335,6 +351,14 @@ export const getResidents = async (req, res) => {
       conditions.push("DATE(t.status_updated_at) = ?");
       params.push(String(req.query.status_updated_at).trim());
     }
+    if (req.query.created_by && String(req.query.created_by).trim()) {
+      conditions.push("t.created_by_name LIKE ?");
+      params.push(`%${String(req.query.created_by).trim()}%`);
+    }
+    if (req.query.updated_by && String(req.query.updated_by).trim()) {
+      conditions.push("t.updated_by_name LIKE ?");
+      params.push(`%${String(req.query.updated_by).trim()}%`);
+    }
     if (req.query.move_in_date && String(req.query.move_in_date).trim()) {
       conditions.push("DATE(t.move_in_date) = ?");
       params.push(String(req.query.move_in_date).trim());
@@ -435,20 +459,24 @@ export const getResidentById = async (req, res) => {
     const [rows] =
       isSuperAdmin && !societyId
         ? await pool.query(
-            `SELECT r.*, s.name AS society_name, s.society_code, s.theme_color AS society_color, su.name AS status_updated_by_name, du.name AS deleted_by_name
+            `SELECT r.*, s.name AS society_name, s.society_code, s.theme_color AS society_color, su.name AS status_updated_by_name, du.name AS deleted_by_name, cu.name AS created_by_name, uu.name AS updated_by_name
              FROM residents r
              LEFT JOIN societies s ON r.society_id = s.id
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
+             LEFT JOIN users cu ON r.created_by = cu.id
+             LEFT JOIN users uu ON r.updated_by = uu.id
              WHERE r.id = ? LIMIT 1`,
           [residentId]
         )
         : await pool.query(
-            `SELECT r.*, s.name AS society_name, s.society_code, s.theme_color AS society_color, su.name AS status_updated_by_name, du.name AS deleted_by_name
+            `SELECT r.*, s.name AS society_name, s.society_code, s.theme_color AS society_color, su.name AS status_updated_by_name, du.name AS deleted_by_name, cu.name AS created_by_name, uu.name AS updated_by_name
              FROM residents r
              LEFT JOIN societies s ON r.society_id = s.id
              LEFT JOIN users su ON r.status_updated_by = su.id
              LEFT JOIN users du ON r.deleted_by = du.id
+             LEFT JOIN users cu ON r.created_by = cu.id
+             LEFT JOIN users uu ON r.updated_by = uu.id
              WHERE r.id = ? AND r.society_id = ? LIMIT 1`,
           [residentId, societyId]
         );
@@ -542,8 +570,8 @@ export const createResident = async (req, res) => {
         : (String(name || "").trim().split(/\s+/).slice(1).join(" ") || null);
 
       const [result] = await conn.query(
-        `INSERT INTO residents (society_id, first_name, last_name, mobile, wp_number, email, move_in_date, notes, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO residents (society_id, first_name, last_name, mobile, wp_number, email, move_in_date, notes, status, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           societyId,
           firstNameVal,
@@ -554,6 +582,7 @@ export const createResident = async (req, res) => {
           move_in_date || null,
           notes ? String(notes).trim() : null,
           status === "inactive" ? "inactive" : "active",
+          req.user?.userId ?? req.user?.id ?? null,
         ]
       );
       residentId = result.insertId;
@@ -818,7 +847,8 @@ export const updateResident = async (req, res) => {
       `UPDATE residents
        SET first_name = ?, last_name = ?, mobile = ?, wp_number = ?, email = ?, move_in_date = ?, notes = ?,
            status = ?, status_updated_at = ${statusChanged ? "CURRENT_TIMESTAMP" : "status_updated_at"},
-           status_updated_by = ${statusChanged ? "?" : "status_updated_by"}
+           status_updated_by = ${statusChanged ? "?" : "status_updated_by"},
+           updated_by = ?
        WHERE id = ? AND society_id = ?`,
       [
         nextFirstName,
@@ -834,6 +864,7 @@ export const updateResident = async (req, res) => {
         nextNotes,
         nextStatus,
         ...(statusChanged ? [statusUpdatedBy] : []),
+        statusUpdatedBy,
         residentId,
         existing.society_id,
       ]
@@ -1623,6 +1654,14 @@ export const searchResidents = async (req, res) => {
       conditions.push("DATE(t.status_updated_at) = ?");
       params.push(String(req.query.status_updated_at).trim());
     }
+    if (req.query.created_by && String(req.query.created_by).trim()) {
+      conditions.push("t.created_by_name LIKE ?");
+      params.push(`%${String(req.query.created_by).trim()}%`);
+    }
+    if (req.query.updated_by && String(req.query.updated_by).trim()) {
+      conditions.push("t.updated_by_name LIKE ?");
+      params.push(`%${String(req.query.updated_by).trim()}%`);
+    }
     if (req.query.move_in_date && String(req.query.move_in_date).trim()) {
       conditions.push("DATE(t.move_in_date) = ?");
       params.push(String(req.query.move_in_date).trim());
@@ -2173,6 +2212,10 @@ export const exportResidents = async (req, res) => {
         r.status_reason,
         r.status,
         r.status_updated_at,
+        r.created_by,
+        (SELECT cu.name FROM users cu WHERE cu.id = r.created_by LIMIT 1) AS created_by_name,
+        r.updated_by,
+        (SELECT uu.name FROM users uu WHERE uu.id = r.updated_by LIMIT 1) AS updated_by_name,
         r.created_at,
         r.updated_at,
         r.deleted_at,
@@ -2217,6 +2260,10 @@ export const exportResidents = async (req, res) => {
         r.status_reason,
         r.status,
         r.status_updated_at,
+        r.created_by,
+        (SELECT cu.name FROM users cu WHERE cu.id = r.created_by LIMIT 1) AS created_by_name,
+        r.updated_by,
+        (SELECT uu.name FROM users uu WHERE uu.id = r.updated_by LIMIT 1) AS updated_by_name,
         r.created_at,
         r.updated_at,
         r.deleted_at,
@@ -2261,6 +2308,10 @@ export const exportResidents = async (req, res) => {
         r.status_reason,
         r.status,
         r.status_updated_at,
+        r.created_by,
+        (SELECT cu.name FROM users cu WHERE cu.id = r.created_by LIMIT 1) AS created_by_name,
+        r.updated_by,
+        (SELECT uu.name FROM users uu WHERE uu.id = r.updated_by LIMIT 1) AS updated_by_name,
         r.created_at,
         r.updated_at,
         r.deleted_at,
@@ -2306,6 +2357,10 @@ export const exportResidents = async (req, res) => {
         r.status_reason,
         r.status,
         r.status_updated_at,
+        r.created_by,
+        (SELECT cu.name FROM users cu WHERE cu.id = r.created_by LIMIT 1) AS created_by_name,
+        r.updated_by,
+        (SELECT uu.name FROM users uu WHERE uu.id = r.updated_by LIMIT 1) AS updated_by_name,
         r.created_at,
         r.updated_at,
         r.deleted_at,
@@ -2418,6 +2473,14 @@ export const exportResidents = async (req, res) => {
     if (req.query.status_updated_at && String(req.query.status_updated_at).trim()) {
       conditions.push("DATE(t.status_updated_at) = ?");
       params.push(String(req.query.status_updated_at).trim());
+    }
+    if (req.query.created_by && String(req.query.created_by).trim()) {
+      conditions.push("t.created_by_name LIKE ?");
+      params.push(`%${String(req.query.created_by).trim()}%`);
+    }
+    if (req.query.updated_by && String(req.query.updated_by).trim()) {
+      conditions.push("t.updated_by_name LIKE ?");
+      params.push(`%${String(req.query.updated_by).trim()}%`);
     }
     if (req.query.move_in_date && String(req.query.move_in_date).trim()) {
       conditions.push("DATE(t.move_in_date) = ?");

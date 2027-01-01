@@ -764,3 +764,24 @@ CREATE TABLE IF NOT EXISTS api_error (
 -- Change property area column to text/varchar to support dimensions & text values
 ALTER TABLE properties
   MODIFY COLUMN area VARCHAR(100) NULL;
+
+-- Add created_by and updated_by to societies, society_structures, and properties
+ALTER TABLE societies
+  ADD COLUMN IF NOT EXISTS updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+ALTER TABLE society_structures
+  ADD COLUMN IF NOT EXISTS created_by BIGINT UNSIGNED NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+ALTER TABLE properties
+  ADD COLUMN IF NOT EXISTS created_by BIGINT UNSIGNED NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+-- Add created_by and updated_by to residents and property_owners
+ALTER TABLE residents
+  ADD COLUMN IF NOT EXISTS created_by BIGINT UNSIGNED NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+ALTER TABLE property_owners
+  ADD COLUMN IF NOT EXISTS created_by BIGINT UNSIGNED NULL DEFAULT NULL,
+  ADD COLUMN IF NOT EXISTS updated_by BIGINT UNSIGNED NULL DEFAULT NULL;

@@ -54,6 +54,7 @@ export const getOwnerships = async (req, res) => {
 
     const search = String(req.query.search || "").trim();
     const ownerName = String(req.query.owner_name || "").trim();
+    const residentCode = String(req.query.resident_code || "").trim();
     const mobile = String(req.query.mobile || "").trim();
     const structureId = parsePositiveInt(req.query.structure_id);
     const propertyId = parsePositiveInt(req.query.property_id);
@@ -152,6 +153,10 @@ export const getOwnerships = async (req, res) => {
       conditions.push("TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) LIKE ?");
       params.push(`%${ownerName}%`);
     }
+    if (residentCode) {
+      conditions.push("r.resident_code LIKE ?");
+      params.push(`%${residentCode}%`);
+    }
     if (mobile) {
       conditions.push("r.mobile LIKE ?");
       params.push(`%${mobile}%`);
@@ -159,9 +164,9 @@ export const getOwnerships = async (req, res) => {
     if (search) {
       const like = `%${search}%`;
       conditions.push(
-        "(TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) LIKE ? OR r.mobile LIKE ? OR p.property_number LIKE ? OR po.document_number LIKE ?)"
+        "(TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) LIKE ? OR r.resident_code LIKE ? OR r.mobile LIKE ? OR p.property_number LIKE ? OR po.document_number LIKE ?)"
       );
-      params.push(like, like, like, like);
+      params.push(like, like, like, like, like);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -1373,16 +1378,16 @@ export const transferPropertyOwnership = async (req, res) => {
       });
     }
 
-    // Validate new primary owner belongs to society
+    // Validate new primary owner exists
     const [residentRows] = await conn.query(
-      "SELECT id FROM residents WHERE id = ? AND society_id = ? AND deleted_at IS NULL LIMIT 1",
-      [primaryOwnerId, societyId]
+      "SELECT id FROM residents WHERE id = ? AND deleted_at IS NULL LIMIT 1",
+      [primaryOwnerId]
     );
     if (residentRows.length === 0) {
       await conn.rollback();
       return res.status(400).json({
         success: false,
-        message: "Selected new owner does not belong to this society",
+        message: "Selected new owner not found",
       });
     }
 

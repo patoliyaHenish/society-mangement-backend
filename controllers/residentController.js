@@ -2,6 +2,7 @@ import { handleServerError } from "../utils/erroHandler.js";
 import ExcelJS from "exceljs";
 import pool from "../config/db.js";
 import { RESIDENT_STATUSES, recordStatusHistory, logAudit } from "../utils/statusHistory.js";
+import { generateUniqueResidentCode } from "../utils/generateResidentCode.js";
 
 const parsePositiveInt = (value) => {
   const parsed = Number(value);
@@ -92,6 +93,7 @@ export const getResidents = async (req, res) => {
       SELECT
         CONCAT('owner-', po.id) AS row_key,
         r.id,
+        r.resident_code,
         p.society_id,
         s.name AS society_name,
         s.theme_color AS society_color,
@@ -102,7 +104,6 @@ export const getResidents = async (req, res) => {
         r.mobile,
         r.wp_number,
         r.email,
-        r.move_in_date,
         r.notes,
         r.status_reason,
         r.status,
@@ -136,6 +137,7 @@ export const getResidents = async (req, res) => {
       SELECT
         CONCAT('tenant-', pt.id) AS row_key,
         r.id,
+        r.resident_code,
         p.society_id,
         s.name AS society_name,
         s.theme_color AS society_color,
@@ -146,7 +148,6 @@ export const getResidents = async (req, res) => {
         r.mobile,
         r.wp_number,
         r.email,
-        r.move_in_date,
         r.notes,
         r.status_reason,
         r.status,
@@ -180,6 +181,7 @@ export const getResidents = async (req, res) => {
       SELECT
         CONCAT('family-', pfm.id) AS row_key,
         r.id,
+        r.resident_code,
         p.society_id,
         s.name AS society_name,
         s.theme_color AS society_color,
@@ -190,7 +192,6 @@ export const getResidents = async (req, res) => {
         r.mobile,
         r.wp_number,
         r.email,
-        r.move_in_date,
         r.notes,
         r.status_reason,
         r.status,
@@ -224,6 +225,7 @@ export const getResidents = async (req, res) => {
       SELECT
         CONCAT('resident-', r.id) AS row_key,
         r.id,
+        r.resident_code,
         NULL AS society_id,
         NULL AS society_name,
         NULL AS society_color,
@@ -234,7 +236,6 @@ export const getResidents = async (req, res) => {
         r.mobile,
         r.wp_number,
         r.email,
-        r.move_in_date,
         r.notes,
         r.status_reason,
         r.status,
@@ -358,9 +359,9 @@ export const getResidents = async (req, res) => {
       conditions.push("t.updated_by_name LIKE ?");
       params.push(`%${String(req.query.updated_by).trim()}%`);
     }
-    if (req.query.move_in_date && String(req.query.move_in_date).trim()) {
-      conditions.push("DATE(t.move_in_date) = ?");
-      params.push(String(req.query.move_in_date).trim());
+    if (req.query.resident_code && String(req.query.resident_code).trim()) {
+      conditions.push("t.resident_code LIKE ?");
+      params.push(`%${String(req.query.resident_code).trim()}%`);
     }
 
     const whereClause =
@@ -454,31 +455,16 @@ export const getResidentById = async (req, res) => {
       });
     }
 
-    const { societyId, isSuperAdmin } = ctx;
-    const [rows] =
-      isSuperAdmin && !societyId
-        ? await pool.query(
-            `SELECT r.*, s.name AS society_name, s.society_code, s.theme_color AS society_color, su.name AS status_updated_by_name, du.name AS deleted_by_name, cu.name AS created_by_name, uu.name AS updated_by_name
-             FROM residents r
-             LEFT JOIN societies s ON r.society_id = s.id
-             LEFT JOIN users su ON r.status_updated_by = su.id
-             LEFT JOIN users du ON r.deleted_by = du.id
-             LEFT JOIN users cu ON r.created_by = cu.id
-             LEFT JOIN users uu ON r.updated_by = uu.id
-             WHERE r.id = ? LIMIT 1`,
-          [residentId]
-        )
-        : await pool.query(
-            `SELECT r.*, s.name AS society_name, s.society_code, s.theme_color AS society_color, su.name AS status_updated_by_name, du.name AS deleted_by_name, cu.name AS created_by_name, uu.name AS updated_by_name
-             FROM residents r
-             LEFT JOIN societies s ON r.society_id = s.id
-             LEFT JOIN users su ON r.status_updated_by = su.id
-             LEFT JOIN users du ON r.deleted_by = du.id
-             LEFT JOIN users cu ON r.created_by = cu.id
-             LEFT JOIN users uu ON r.updated_by = uu.id
-             WHERE r.id = ? AND r.society_id = ? LIMIT 1`,
-          [residentId, societyId]
-        );
+    const [rows] = await pool.query(
+      `SELECT r.*, su.name AS status_updated_by_name, du.name AS deleted_by_name, cu.name AS created_by_name, uu.name AS updated_by_name
+       FROM residents r
+       LEFT JOIN users su ON r.status_updated_by = su.id
+       LEFT JOIN users du ON r.deleted_by = du.id
+       LEFT JOIN users cu ON r.created_by = cu.id
+       LEFT JOIN users uu ON r.updated_by = uu.id
+       WHERE r.id = ? LIMIT 1`,
+      [residentId]
+    );
 
     if (rows.length === 0) {
       return res.status(404).json({
@@ -516,7 +502,6 @@ export const createResident = async (req, res) => {
       mobile,
       email = null,
       residential_address = null,
-      move_in_date = null,
       notes = null,
       status = "active",
       property_id = null,
@@ -562,27 +547,23 @@ export const createResident = async (req, res) => {
         ? (String(req.body.last_name || "").trim() || null)
         : (String(name || "").trim().split(/\s+/).slice(1).join(" ") || null);
 
+      const generatedCode = await generateUniqueResidentCode(conn);
       const [result] = await conn.query(
-        `INSERT INTO residents (first_name, last_name, mobile, wp_number, email, move_in_date, notes, status, created_by)
+        `INSERT INTO residents (resident_code, first_name, last_name, mobile, wp_number, email, notes, status, created_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
+          generatedCode,
           firstNameVal,
           lastNameVal,
           String(mobile).trim(),
           req.body.wp_number ? String(req.body.wp_number).trim() : null,
           email ? String(email).trim() : null,
-          move_in_date || null,
           notes ? String(notes).trim() : null,
           status === "inactive" ? "inactive" : "active",
           req.user?.userId ?? req.user?.id ?? null,
         ]
       );
       residentId = result.insertId;
-      const generatedCode = `RES-${String(residentId).padStart(4, "0")}`;
-      await conn.query(
-        "UPDATE residents SET resident_code = ? WHERE id = ? AND (resident_code IS NULL OR resident_code = '')",
-        [generatedCode, residentId]
-      );
     }
 
     const propId = parsePositiveInt(property_id);
@@ -837,7 +818,7 @@ export const updateResident = async (req, res) => {
 
     await pool.query(
       `UPDATE residents
-       SET first_name = ?, last_name = ?, mobile = ?, wp_number = ?, email = ?, move_in_date = ?, notes = ?,
+       SET first_name = ?, last_name = ?, mobile = ?, wp_number = ?, email = ?, notes = ?,
            status = ?, status_updated_at = ${statusChanged ? "CURRENT_TIMESTAMP" : "status_updated_at"},
            status_updated_by = ${statusChanged ? "?" : "status_updated_by"},
            updated_by = ?
@@ -852,7 +833,6 @@ export const updateResident = async (req, res) => {
             : null
           : existing.wp_number,
         nextEmail,
-        nextMoveIn,
         nextNotes,
         nextStatus,
         ...(statusChanged ? [statusUpdatedBy] : []),
@@ -957,13 +937,12 @@ export const updateResidentStatus = async (req, res) => {
     await pool.query(
       `UPDATE residents
        SET status = ?, status_updated_at = CURRENT_TIMESTAMP, status_updated_by = ?,
-           status_reason = ?, effective_date = ?, status_notes = ?
+           status_reason = ?, status_notes = ?
        WHERE id = ?`,
       [
         status,
         statusUpdatedBy,
         statusReason,
-        effectiveDate,
         statusNotes,
         residentId,
       ]
@@ -1582,8 +1561,8 @@ export const searchResidents = async (req, res) => {
     const params = [];
 
     if (q) {
-      conditions.push("(TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, ''))) LIKE ? OR mobile LIKE ?)");
-      params.push(`%${q}%`, `%${q}%`);
+      conditions.push("resident_code LIKE ?");
+      params.push(`%${q}%`);
     }
 
     if (req.query.first_name && String(req.query.first_name).trim()) {
@@ -1648,18 +1627,18 @@ export const searchResidents = async (req, res) => {
       conditions.push("t.updated_by_name LIKE ?");
       params.push(`%${String(req.query.updated_by).trim()}%`);
     }
-    if (req.query.move_in_date && String(req.query.move_in_date).trim()) {
-      conditions.push("DATE(t.move_in_date) = ?");
-      params.push(String(req.query.move_in_date).trim());
+    if (req.query.resident_code && String(req.query.resident_code).trim()) {
+      conditions.push("t.resident_code LIKE ?");
+      params.push(`%${String(req.query.resident_code).trim()}%`);
     }
 
     const whereClause =
       conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const [rows] = await pool.query(
-      `SELECT id, TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, ''))) AS name, mobile, email, status
+      `SELECT id, resident_code, status
        FROM residents
        ${whereClause}
-       ORDER BY name ASC
+       ORDER BY resident_code ASC
        LIMIT 50`,
       params
     );
@@ -2193,7 +2172,6 @@ export const exportResidents = async (req, res) => {
         r.mobile,
         r.wp_number,
         r.email,
-        r.move_in_date,
         r.notes,
         r.status_reason,
         r.status,
@@ -2241,7 +2219,6 @@ export const exportResidents = async (req, res) => {
         r.mobile,
         r.wp_number,
         r.email,
-        r.move_in_date,
         r.notes,
         r.status_reason,
         r.status,
@@ -2289,7 +2266,6 @@ export const exportResidents = async (req, res) => {
         r.mobile,
         r.wp_number,
         r.email,
-        r.move_in_date,
         r.notes,
         r.status_reason,
         r.status,
@@ -2338,7 +2314,6 @@ export const exportResidents = async (req, res) => {
         r.mobile,
         r.wp_number,
         r.email,
-        r.move_in_date,
         r.notes,
         r.status_reason,
         r.status,
@@ -2468,9 +2443,9 @@ export const exportResidents = async (req, res) => {
       conditions.push("t.updated_by_name LIKE ?");
       params.push(`%${String(req.query.updated_by).trim()}%`);
     }
-    if (req.query.move_in_date && String(req.query.move_in_date).trim()) {
-      conditions.push("DATE(t.move_in_date) = ?");
-      params.push(String(req.query.move_in_date).trim());
+    if (req.query.resident_code && String(req.query.resident_code).trim()) {
+      conditions.push("t.resident_code LIKE ?");
+      params.push(`%${String(req.query.resident_code).trim()}%`);
     }
 
     const whereClause =
@@ -2508,7 +2483,6 @@ export const exportResidents = async (req, res) => {
       { header: "Relationship Start Date", key: "rel_start_date", width: 20 },
       { header: "Relationship End Date", key: "rel_end_date", width: 20 },
       { header: "Relationship Status", key: "relation_status", width: 18 },
-      { header: "Move-in Date", key: "move_in_date", width: 15 },
       { header: "Notes", key: "notes", width: 30 },
       { header: "Created Date", key: "created_date", width: 15 },
       { header: "Last Updated Date", key: "updated_date", width: 18 },
@@ -2529,7 +2503,7 @@ export const exportResidents = async (req, res) => {
 
       const row = worksheet.addRow({
         sr_no: idx + 1,
-        resident_code: `RES-${r.id}`,
+        resident_code: r.resident_code || "",
         resident_name: r.name || "",
         mobile: r.mobile ? String(r.mobile) : "",
         email: r.email || "",
@@ -2546,7 +2520,6 @@ export const exportResidents = async (req, res) => {
         rel_start_date: formatDateDDMMYYYY(r.rel_start_date),
         rel_end_date: formatDateDDMMYYYY(r.rel_end_date),
         relation_status: formatReadableLabel(r.relation_status),
-        move_in_date: formatDateDDMMYYYY(r.move_in_date),
         notes: r.notes || "",
         created_date: formatDateDDMMYYYY(r.created_at),
         updated_date: formatDateDDMMYYYY(r.updated_at),

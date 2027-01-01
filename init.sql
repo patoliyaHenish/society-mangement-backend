@@ -844,3 +844,16 @@ ALTER TABLE property_occupants
   ADD CONSTRAINT fk_pocc_primary_resident
     FOREIGN KEY (primary_resident_id) REFERENCES residents(id) ON DELETE RESTRICT;
 
+-- Remove move_in_date column from residents table
+ALTER TABLE residents
+  DROP COLUMN IF EXISTS move_in_date;
+
+-- Remove effective_date column from residents table
+ALTER TABLE residents
+  DROP COLUMN IF EXISTS effective_date;
+
+-- Add unique resident_code column (e.g. SRID-A72A-5BC9)
+ALTER TABLE residents
+  ADD COLUMN IF NOT EXISTS resident_code VARCHAR(32) NULL AFTER id,
+  ADD UNIQUE KEY IF NOT EXISTS uq_residents_resident_code (resident_code);
+

@@ -76,11 +76,6 @@ INSERT INTO permissions (permissionName, description) VALUES
   ('society_property.permanent_delete', 'Permanently delete properties'),
   ('resident.restore', 'Restore deleted residents'),
   ('resident.permanent_delete', 'Permanently delete residents'),
-  ('occupancy.view', 'View property occupancy records'),
-  ('occupancy.create', 'Add property occupants'),
-  ('occupancy.update', 'Update property occupants'),
-  ('occupancy.move_out', 'Move out occupants'),
-  ('occupancy.change_status', 'Change occupancy status'),
   ('apierror.list', 'View API error logs'),
   ('apierror.delete', 'Delete API error logs')
 ON DUPLICATE KEY UPDATE

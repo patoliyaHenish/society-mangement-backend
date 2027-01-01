@@ -61,6 +61,8 @@ export const getOwnerships = async (req, res) => {
     const floorId = parsePositiveInt(req.query.floor_id);
     const ownershipScope = String(req.query.ownership_scope || "").trim();
     const ownershipType = String(req.query.ownership_type || "").trim();
+    const isCurrentlyResiding = String(req.query.is_currently_residing ?? "").trim().toLowerCase();
+    const residingUpdatedAt = String(req.query.residing_updated_at || "").trim();
     const status = String(req.query.status || "").trim();
     const startDate = String(req.query.start_date || "").trim();
     const endDate = String(req.query.end_date || "").trim();
@@ -100,6 +102,15 @@ export const getOwnerships = async (req, res) => {
     if (ownershipType) {
       conditions.push("po.ownership_type = ?");
       params.push(ownershipType);
+    }
+    if (isCurrentlyResiding === "true" || isCurrentlyResiding === "1") {
+      conditions.push("po.is_currently_residing = 1");
+    } else if (isCurrentlyResiding === "false" || isCurrentlyResiding === "0") {
+      conditions.push("po.is_currently_residing = 0");
+    }
+    if (residingUpdatedAt) {
+      conditions.push("DATE(po.residing_updated_at) = ?");
+      params.push(residingUpdatedAt);
     }
     if (status) {
       conditions.push("po.status = ?");
@@ -194,6 +205,8 @@ export const getOwnerships = async (req, res) => {
         po.resident_id,
         po.ownership_type,
         po.ownership_percentage,
+        po.is_currently_residing,
+        po.residing_updated_at,
         po.start_date,
         po.end_date,
         po.status,
@@ -319,6 +332,8 @@ export const getOwnershipById = async (req, res) => {
         po.resident_id,
         po.ownership_type,
         po.ownership_percentage,
+        po.is_currently_residing,
+        po.residing_updated_at,
         po.start_date,
         po.end_date,
         po.status,
@@ -682,10 +697,18 @@ export const createOwnership = async (req, res) => {
       }
     }
 
+    const isCurrentlyResidingVal =
+      req.body.is_currently_residing === true ||
+      req.body.is_currently_residing === "true" ||
+      req.body.is_currently_residing === 1 ||
+      req.body.is_currently_residing === "1"
+        ? 1
+        : 0;
+
     const [result] = await conn.query(
       `INSERT INTO property_owners
-       (society_id, property_id, floor_id, resident_id, ownership_type, ownership_percentage, start_date, end_date, status, notes, document_number, registration_date, document_url, document_name, document_size, document_uploaded_by, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (society_id, property_id, floor_id, resident_id, ownership_type, ownership_percentage, start_date, end_date, is_currently_residing, residing_updated_at, status, notes, document_number, registration_date, document_url, document_name, document_size, document_uploaded_by, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${isCurrentlyResidingVal ? "CURRENT_TIMESTAMP" : "NULL"}, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         societyId,
         propertyId,
@@ -695,6 +718,7 @@ export const createOwnership = async (req, res) => {
         pct,
         start_date,
         end_date || null,
+        isCurrentlyResidingVal,
         status,
         notes ? String(notes).trim() : null,
         document_number ? String(document_number).trim() : null,
@@ -985,6 +1009,21 @@ export const updateOwnership = async (req, res) => {
       }
     }
 
+    const nextIsCurrentlyResiding =
+      req.body.is_currently_residing !== undefined
+        ? req.body.is_currently_residing === true ||
+          req.body.is_currently_residing === "true" ||
+          req.body.is_currently_residing === 1 ||
+          req.body.is_currently_residing === "1"
+          ? 1
+          : 0
+        : existing.is_currently_residing
+          ? 1
+          : 0;
+
+    const residingChanged =
+      nextIsCurrentlyResiding !== (existing.is_currently_residing ? 1 : 0);
+
     await conn.query(
       `UPDATE property_owners SET
         property_id = ?,
@@ -993,6 +1032,8 @@ export const updateOwnership = async (req, res) => {
         ownership_percentage = ?,
         start_date = ?,
         end_date = ?,
+        is_currently_residing = ?,
+        residing_updated_at = ${residingChanged ? "CURRENT_TIMESTAMP" : "residing_updated_at"},
         notes = ?,
         document_number = ?,
         registration_date = ?,
@@ -1009,6 +1050,7 @@ export const updateOwnership = async (req, res) => {
         nextPct,
         nextStartDate,
         nextEndDate,
+        nextIsCurrentlyResiding,
         nextNotes,
         nextDocNumber,
         nextRegDate,

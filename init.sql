@@ -857,3 +857,33 @@ ALTER TABLE residents
   ADD COLUMN IF NOT EXISTS resident_code VARCHAR(32) NULL AFTER id,
   ADD UNIQUE KEY IF NOT EXISTS uq_residents_resident_code (resident_code);
 
+-- =========================================================================
+-- Occupancy Cleanup & Ownership is_currently_residing Migration
+-- =========================================================================
+
+-- 1. Add is_currently_residing to property_owners
+ALTER TABLE property_owners
+  ADD COLUMN IF NOT EXISTS is_currently_residing BOOLEAN NOT NULL DEFAULT FALSE AFTER end_date;
+
+-- 2. Drop foreign keys on property_occupancy_history and property_occupants
+ALTER TABLE property_occupancy_history
+  DROP FOREIGN KEY IF EXISTS fk_poh_society,
+  DROP FOREIGN KEY IF EXISTS fk_poh_occupancy,
+  DROP FOREIGN KEY IF EXISTS fk_poh_performed_by;
+
+ALTER TABLE property_occupants
+  DROP FOREIGN KEY IF EXISTS fk_pocc_society,
+  DROP FOREIGN KEY IF EXISTS fk_pocc_property,
+  DROP FOREIGN KEY IF EXISTS fk_pocc_floor,
+  DROP FOREIGN KEY IF EXISTS fk_pocc_resident,
+  DROP FOREIGN KEY IF EXISTS fk_pocc_primary_resident;
+
+-- 3. Drop obsolete occupancy tables
+DROP TABLE IF EXISTS property_occupancy_history;
+DROP TABLE IF EXISTS property_occupants;
+
+-- Add residing_updated_at to property_owners
+ALTER TABLE property_owners
+  ADD COLUMN IF NOT EXISTS residing_updated_at DATETIME NULL DEFAULT NULL AFTER is_currently_residing;
+
+

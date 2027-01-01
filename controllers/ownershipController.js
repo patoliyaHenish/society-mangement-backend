@@ -566,14 +566,14 @@ export const createOwnership = async (req, res) => {
     }
 
     const [resRows] = await conn.query(
-      "SELECT id, society_id FROM residents WHERE id = ? AND society_id = ? AND deleted_at IS NULL LIMIT 1",
-      [residentId, societyId]
+      "SELECT id FROM residents WHERE id = ? AND deleted_at IS NULL LIMIT 1",
+      [residentId]
     );
     if (resRows.length === 0) {
       await conn.rollback();
       return res.status(400).json({
         success: false,
-        message: "Selected resident does not belong to the selected society",
+        message: "Selected resident not found",
       });
     }
 

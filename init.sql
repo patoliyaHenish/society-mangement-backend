@@ -785,3 +785,62 @@ ALTER TABLE residents
 ALTER TABLE property_owners
   ADD COLUMN IF NOT EXISTS created_by BIGINT UNSIGNED NULL DEFAULT NULL,
   ADD COLUMN IF NOT EXISTS updated_by BIGINT UNSIGNED NULL DEFAULT NULL;
+
+-- Remove society_id column from residents table
+-- 1. Drop foreign keys referencing residents(society_id, id)
+ALTER TABLE structure_responsibilities
+  DROP FOREIGN KEY IF EXISTS fk_responsibility_resident;
+
+ALTER TABLE property_owners
+  DROP FOREIGN KEY IF EXISTS fk_po_resident;
+
+ALTER TABLE property_tenants
+  DROP FOREIGN KEY IF EXISTS fk_pt_resident;
+
+ALTER TABLE property_family_members
+  DROP FOREIGN KEY IF EXISTS fk_pfm_resident,
+  DROP FOREIGN KEY IF EXISTS fk_pfm_related_resident;
+
+ALTER TABLE property_occupants
+  DROP FOREIGN KEY IF EXISTS fk_pocc_resident,
+  DROP FOREIGN KEY IF EXISTS fk_pocc_primary_resident;
+
+-- 2. Drop FK, indexes, and society_id column on residents
+ALTER TABLE residents
+  DROP FOREIGN KEY IF EXISTS fk_resident_society;
+
+ALTER TABLE residents
+  DROP INDEX IF EXISTS uq_resident_society_mobile,
+  DROP INDEX IF EXISTS uq_resident_society_id,
+  DROP INDEX IF EXISTS idx_residents_society,
+  DROP COLUMN IF EXISTS society_id;
+
+-- 3. Re-add foreign keys referencing residents(id)
+ALTER TABLE structure_responsibilities
+  ADD CONSTRAINT fk_responsibility_resident
+    FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE RESTRICT;
+
+ALTER TABLE property_owners
+  ADD CONSTRAINT fk_po_resident
+    FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE RESTRICT;
+
+ALTER TABLE property_tenants
+  ADD CONSTRAINT fk_pt_resident
+    FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE RESTRICT;
+
+ALTER TABLE property_family_members
+  ADD CONSTRAINT fk_pfm_resident
+    FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
+  ADD CONSTRAINT fk_pfm_related_resident
+    FOREIGN KEY (related_to_resident_id) REFERENCES residents(id) ON DELETE RESTRICT;
+
+ALTER TABLE property_occupants
+  DROP INDEX IF EXISTS fk_pocc_resident,
+  DROP INDEX IF EXISTS fk_pocc_primary_resident;
+
+ALTER TABLE property_occupants
+  ADD CONSTRAINT fk_pocc_resident
+    FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE RESTRICT,
+  ADD CONSTRAINT fk_pocc_primary_resident
+    FOREIGN KEY (primary_resident_id) REFERENCES residents(id) ON DELETE RESTRICT;
+

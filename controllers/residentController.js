@@ -92,7 +92,7 @@ export const getResidents = async (req, res) => {
       SELECT
         CONCAT('owner-', po.id) AS row_key,
         r.id,
-        r.society_id,
+        p.society_id,
         s.name AS society_name,
         s.theme_color AS society_color,
         s.society_code,
@@ -128,15 +128,15 @@ export const getResidents = async (req, res) => {
         po.status AS relation_status
       FROM property_owners po
       INNER JOIN residents r ON po.resident_id = r.id AND ${deletedCondition}
-      INNER JOIN societies s ON r.society_id = s.id
       INNER JOIN properties p ON po.property_id = p.id
+      LEFT JOIN societies s ON p.society_id = s.id
 
       UNION ALL
 
       SELECT
         CONCAT('tenant-', pt.id) AS row_key,
         r.id,
-        r.society_id,
+        p.society_id,
         s.name AS society_name,
         s.theme_color AS society_color,
         s.society_code,
@@ -172,15 +172,15 @@ export const getResidents = async (req, res) => {
         pt.status AS relation_status
       FROM property_tenants pt
       INNER JOIN residents r ON pt.resident_id = r.id AND ${deletedCondition}
-      INNER JOIN societies s ON r.society_id = s.id
       INNER JOIN properties p ON pt.property_id = p.id
+      LEFT JOIN societies s ON p.society_id = s.id
 
       UNION ALL
 
       SELECT
         CONCAT('family-', pfm.id) AS row_key,
         r.id,
-        r.society_id,
+        p.society_id,
         s.name AS society_name,
         s.theme_color AS society_color,
         s.society_code,
@@ -216,18 +216,18 @@ export const getResidents = async (req, res) => {
         'active' AS relation_status
       FROM property_family_members pfm
       INNER JOIN residents r ON pfm.resident_id = r.id AND ${deletedCondition}
-      INNER JOIN societies s ON r.society_id = s.id
       INNER JOIN properties p ON pfm.property_id = p.id
+      LEFT JOIN societies s ON p.society_id = s.id
 
       UNION ALL
 
       SELECT
         CONCAT('resident-', r.id) AS row_key,
         r.id,
-        r.society_id,
-        s.name AS society_name,
-        s.theme_color AS society_color,
-        s.society_code,
+        NULL AS society_id,
+        NULL AS society_name,
+        NULL AS society_color,
+        NULL AS society_code,
         r.first_name,
         r.last_name,
         TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
@@ -259,7 +259,6 @@ export const getResidents = async (req, res) => {
         NULL AS tenancy_status,
         NULL AS relation_status
       FROM residents r
-      INNER JOIN societies s ON r.society_id = s.id
       WHERE ${deletedCondition}
         AND NOT EXISTS (SELECT 1 FROM property_owners po WHERE po.resident_id = r.id)
         AND NOT EXISTS (SELECT 1 FROM property_tenants pt WHERE pt.resident_id = r.id)
@@ -849,7 +848,7 @@ export const updateResident = async (req, res) => {
            status = ?, status_updated_at = ${statusChanged ? "CURRENT_TIMESTAMP" : "status_updated_at"},
            status_updated_by = ${statusChanged ? "?" : "status_updated_by"},
            updated_by = ?
-       WHERE id = ? AND society_id = ?`,
+       WHERE id = ?`,
       [
         nextFirstName,
         nextLastName,
@@ -866,7 +865,6 @@ export const updateResident = async (req, res) => {
         ...(statusChanged ? [statusUpdatedBy] : []),
         statusUpdatedBy,
         residentId,
-        existing.society_id,
       ]
     );
 
@@ -1586,15 +1584,10 @@ export const searchResidents = async (req, res) => {
       });
     }
 
-    const { societyId } = ctx;
     const q = String(req.query.q || "").trim();
     const conditions = [];
     const params = [];
 
-    if (societyId) {
-      conditions.push("society_id = ?");
-      params.push(societyId);
-    }
     if (q) {
       conditions.push("(TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, ''))) LIKE ? OR mobile LIKE ?)");
       params.push(`%${q}%`, `%${q}%`);
@@ -1670,7 +1663,7 @@ export const searchResidents = async (req, res) => {
     const whereClause =
       conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const [rows] = await pool.query(
-      `SELECT id, society_id, TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, ''))) AS name, mobile, email, status
+      `SELECT id, TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, ''))) AS name, mobile, email, status
        FROM residents
        ${whereClause}
        ORDER BY name ASC

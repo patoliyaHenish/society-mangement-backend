@@ -509,12 +509,6 @@ export const createResident = async (req, res) => {
     }
 
     const { societyId } = ctx;
-    if (!societyId) {
-      return res.status(400).json({
-        success: false,
-        message: "Society is required",
-      });
-    }
 
     const {
       existing_resident_id = null,
@@ -549,8 +543,8 @@ export const createResident = async (req, res) => {
       }
 
       const [dupRows] = await conn.query(
-        "SELECT id, deleted_at, is_deleted FROM residents WHERE society_id = ? AND mobile = ? LIMIT 1",
-        [societyId, String(mobile).trim()]
+        "SELECT id, deleted_at, is_deleted FROM residents WHERE mobile = ? LIMIT 1",
+        [String(mobile).trim()]
       );
       if (dupRows.length > 0) {
         await conn.rollback();
@@ -558,8 +552,8 @@ export const createResident = async (req, res) => {
         return res.status(409).json({
           success: false,
           message: isDeleted
-            ? "A resident with this mobile number already exists in this society (in deleted records). You can restore it from Show Deleted."
-            : "A resident with this mobile number already exists in this society",
+            ? "A resident with this mobile number already exists (in deleted records). You can restore it from Show Deleted."
+            : "A resident with this mobile number already exists",
         });
       }
 
@@ -569,10 +563,9 @@ export const createResident = async (req, res) => {
         : (String(name || "").trim().split(/\s+/).slice(1).join(" ") || null);
 
       const [result] = await conn.query(
-        `INSERT INTO residents (society_id, first_name, last_name, mobile, wp_number, email, move_in_date, notes, status, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO residents (first_name, last_name, mobile, wp_number, email, move_in_date, notes, status, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          societyId,
           firstNameVal,
           lastNameVal,
           String(mobile).trim(),

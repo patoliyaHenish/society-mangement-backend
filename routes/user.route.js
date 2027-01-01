@@ -20,10 +20,5 @@ router.put(
   authorizePermission("societies.update_admin"),
   updateResidentOwner
 );
-router.put(
-  "/resident-owner/:id",
-  authorizePermission("societies.update_admin"),
-  updateResidentOwner
-);
 
 export default router;

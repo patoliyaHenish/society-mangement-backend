@@ -2735,7 +2735,7 @@ export const getResidentOptions = async (req, res) => {
     }
 
     const [rows] = await pool.query(
-      `SELECT r.id, r.society_id, r.resident_code, r.first_name, r.last_name,
+      `SELECT r.id, r.resident_code, r.first_name, r.last_name,
               TRIM(CONCAT_WS(' ', r.first_name, NULLIF(r.last_name, ''))) AS name,
               r.mobile, r.status
        FROM residents r
